@@ -4,3 +4,4 @@
 export * from './model.js';
 export * from './mjml-serializer.js';
 export * from './components.js';
+export * from './theme-colors.js';

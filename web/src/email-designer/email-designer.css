@@ -264,6 +264,21 @@
   cursor: pointer;
   display: inline-block;
 }
+.nm-palette-chip.nm-active { outline: 2px solid #14b8a6; outline-offset: 1px; }
+.nm-rte-color-wrap { position: relative; display: inline-flex; }
+.nm-rte-color-wrap > .nm-rte-color-btn { background: transparent; border: none; }
+.nm-rte-color-wrap > .nm-rte-color-btn:hover, .nm-rte-color-wrap > .nm-rte-color-btn[aria-expanded='true'] { background: #44403c; }
+.nm-rte-color-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; width: 180px; max-height: 260px; overflow-y: auto;
+  background: #1c1917; border-radius: 8px; padding: 4px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.3);
+}
+.nm-rte-color-item {
+  position: relative; display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px;
+  background: transparent; border: none; border-radius: 5px; color: #e7e5e4; font-size: 12px; text-align: start; cursor: pointer;
+}
+.nm-rte-color-item:hover { background: #44403c; }
+.nm-rte-color-item .nm-palette-chip { flex-shrink: 0; border-color: rgb(255 255 255 / 0.25); }
+.nm-rte-color-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nm-palette-name { font-size: 12px; color: #44403c; flex: 1; }
 .nm-spacing-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .nm-border-grid { display: grid; grid-template-columns: 56px 1fr 40px; gap: 4px; align-items: center; }

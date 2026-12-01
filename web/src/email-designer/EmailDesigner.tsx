@@ -15,6 +15,7 @@ import {
   undoStack,
   redoStack,
   componentsHost,
+  themeColors as themeColorsSignal,
   refreshLinkedSnapshots,
   type ComponentsHost,
   type HistoryEntry,
@@ -26,7 +27,7 @@ import { SettingsPanel } from './SettingsPanel.tsx';
 import { Navigator } from './Navigator.tsx';
 import { History } from './History.tsx';
 import { Monitor, Tablet, Smartphone, Undo as UndoIcon, Redo as RedoIcon, Plus, Paintbrush, Settings2, HistoryIcon } from './icons.tsx';
-import type { EmailDesign } from './model.js';
+import type { EmailDesign, NamedColor } from './model.js';
 
 export interface EmailDesignerProps {
   /** The design to edit (null/undefined → start empty). */
@@ -43,13 +44,20 @@ export interface EmailDesignerProps {
   readonly components?: ComponentsHost | null;
   /** Edit history saved by the host in earlier sessions (oldest first). */
   readonly history?: readonly HistoryEntry[];
+  /** The workspace's named colors, offered by every color picker. */
+  readonly themeColors?: readonly NamedColor[];
 }
 
-export function EmailDesigner({ design, onChange, documentKey, components = null, history = [] }: EmailDesignerProps): JSX.Element {
+const NO_COLORS: readonly NamedColor[] = [];
+
+export function EmailDesigner({ design, onChange, documentKey, components = null, history = [], themeColors = NO_COLORS }: EmailDesignerProps): JSX.Element {
   useEffect(() => {
     componentsHost.value = components;
     if (components) refreshLinkedSnapshots(components.list);
   }, [components]);
+  useEffect(() => {
+    themeColorsSignal.value = themeColors;
+  }, [themeColors]);
   // (Re)load when the edited document changes. onChange is registered with the
   // loaded document so every committed mutation reaches the host.
   useEffect(() => {

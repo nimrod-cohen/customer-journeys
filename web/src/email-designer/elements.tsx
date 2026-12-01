@@ -29,6 +29,7 @@ import { askText } from '../ui/dialog.tsx';
 import { showToast } from '../ui/toast.tsx';
 import { textWasCleared } from './text-guard.js';
 import { insertPasted, markEdgeParagraphs } from './paste-insert.js';
+import { RteColor } from './RteColor.tsx';
 import { resetTextStyle } from './reset-text-style.js';
 import { Baseline, Highlighter, RemoveFormatting } from './icons.tsx';
 import type { DesignElement, GridElement, LeafElement } from './model.js';
@@ -333,44 +334,30 @@ function TextEl({ element }: { element: LeafElement & { type: 'text' } }): JSX.E
             ),
           )}
           <span class="nm-rte-sep" />
-          <label class="nm-rte-color-btn" title="Text color">
+          <RteColor
+            title="Text color"
+            testId="rte-text-color"
+            value={textColor}
+            capture={captureRange}
+            onPick={(v) => {
+              setTextColor(v);
+              applyColor('color', v);
+            }}
+          >
             <Baseline size={15} />
-            <span class="nm-rte-color-bar" style={{ background: textColor }} />
-            <input
-              type="color"
-              class="nm-rte-color-input"
-              data-testid="rte-text-color"
-              value={textColor}
-              onMouseDown={(e) => {
-                e.stopPropagation(); // let the native picker open (toolbar preventDefault would block it)
-                captureRange();
-              }}
-              onInput={(e) => {
-                const v = (e.target as HTMLInputElement).value;
-                setTextColor(v);
-                applyColor('color', v);
-              }}
-            />
-          </label>
-          <label class="nm-rte-color-btn" title="Highlight color">
+          </RteColor>
+          <RteColor
+            title="Highlight color"
+            testId="rte-bg-color"
+            value={hiliteColor}
+            capture={captureRange}
+            onPick={(v) => {
+              setHiliteColor(v);
+              applyColor('backgroundColor', v);
+            }}
+          >
             <Highlighter size={15} />
-            <span class="nm-rte-color-bar" style={{ background: hiliteColor }} />
-            <input
-              type="color"
-              class="nm-rte-color-input"
-              data-testid="rte-bg-color"
-              value={hiliteColor}
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                captureRange();
-              }}
-              onInput={(e) => {
-                const v = (e.target as HTMLInputElement).value;
-                setHiliteColor(v);
-                applyColor('backgroundColor', v);
-              }}
-            />
-          </label>
+          </RteColor>
           <span class="nm-rte-sep" />
           <button
             type="button"

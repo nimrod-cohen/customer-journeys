@@ -38,6 +38,8 @@ export const ROUTE_TABLE: Readonly<Record<RouteKey, Capability | null>> = {
   'DELETE /company/users/:userId': 'manage_workspace_users',
   'GET /workspace/settings': 'manage_workspace_users',
   'PUT /workspace/settings': 'manage_workspace_users',
+  // Marketers design the emails, so they read the theme; only owners edit it (settings).
+  'GET /workspace/theme-colors': 'manage_content',
 
   // --- sending domain (manage_sending_domain) ---
   'GET /company/ses-config': 'manage_sending_domain',

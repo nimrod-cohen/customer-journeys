@@ -7,6 +7,7 @@ import { signal } from '@preact/signals';
 import {
   cloneRowsWithFreshIds,
   emptyDesign,
+  type NamedColor,
   type DesignElement,
   type DesignRow,
   type DesignSettings,
@@ -683,6 +684,8 @@ export interface ComponentsHost {
   /** Open a component for editing (it updates every email that uses it). */
   edit(id: string): void;
 }
+/** The workspace's theme colors, given by the host (the designer never fetches). */
+export const themeColors = signal<readonly NamedColor[]>([]);
 export const componentsHost = signal<ComponentsHost | null>(null);
 
 /** Insert a LINKED component row after the selected row (else at the end). */

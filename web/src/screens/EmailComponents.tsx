@@ -8,6 +8,7 @@ import { navigate } from '../router.js';
 import { ActionMenu, Badge, EmptyState, Field, Input, PageHeader } from '../ui/kit.js';
 import { askConfirm } from '../ui/dialog.tsx';
 import { showToast } from '../ui/toast.js';
+import { useThemeColors } from '../store/themeColors.js';
 import { EmailDesigner } from '../email-designer/EmailDesigner.tsx';
 import { emptyDesign, isEmailDesign, type EmailDesign } from '../email-designer/model.js';
 
@@ -88,6 +89,7 @@ export function EmailComponentEditor({ id }: { id: string }): JSX.Element {
   const [design, setDesign] = useState<EmailDesign | null>(null);
   const [usedBy, setUsedBy] = useState(0);
   const [status, setStatus] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('idle');
+  const themeColors = useThemeColors();
   const live = useRef<EmailDesign>(emptyDesign());
   const nameRef = useRef('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -189,6 +191,7 @@ export function EmailComponentEditor({ id }: { id: string }): JSX.Element {
         <EmailDesigner
           design={design}
           documentKey={`component:${id}`}
+          themeColors={themeColors}
           onChange={(d) => {
             live.current = d;
             schedule();

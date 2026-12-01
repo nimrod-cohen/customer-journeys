@@ -84,6 +84,7 @@ Read via `getWorkspaceSettings`, written via the owner-gated `PUT /workspace/set
 | `topics_enabled` | Whether the preference center shows topics (default true). |
 | `front_facing_language` | `auto` \| `en` \| `he` for the public pages. |
 | `webhook_allowlist` | Deny-by-default host allowlist for automation webhooks. |
+| `theme_colors` | Named colors (`{name, value}` hex, `parseThemeColors`) offered by every designer color picker (`ColorChips`/`RteColor`). A pick copies the hex, so editing the theme never alters existing emails. Marketers read them via `GET /workspace/theme-colors` (`manage_content`). |
 | `lowercase_emails` | Legacy ingest normalization flag. |
 
 ## Tenancy model
