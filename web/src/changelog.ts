@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.169.0',
+    date: '2026-12-01',
+    changes: [
+      'Email designer: "Reset text styling" removes the sizes, fonts and colors set inside a text block, so it follows the block and template settings. Bold, italics, links and lists stay.',
+      "Text blocks with no size of their own are now sent at the template's base font size, as the editor shows; with no base size set, the editor now shows the 13px that is sent. Already-saved emails pick this up the next time they are saved.",
+    ],
+  },
+  {
     version: '0.168.1',
     date: '2026-12-01',
     changes: [

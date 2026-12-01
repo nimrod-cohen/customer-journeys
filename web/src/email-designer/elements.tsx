@@ -28,7 +28,8 @@ import {
 import { askText } from '../ui/dialog.tsx';
 import { showToast } from '../ui/toast.tsx';
 import { textWasCleared } from './text-guard.js';
-import { Baseline, Highlighter } from './icons.tsx';
+import { resetTextStyle } from './reset-text-style.js';
+import { Baseline, Highlighter, RemoveFormatting } from './icons.tsx';
 import type { DesignElement, GridElement, LeafElement } from './model.js';
 
 // ── Text (contenteditable + floating toolbar) ────────────────────────────────
@@ -293,6 +294,15 @@ function TextEl({ element }: { element: LeafElement & { type: 'text' } }): JSX.E
     ref.current?.focus();
   };
 
+  // Back to the block/template defaults. Typing not saved yet is saved first, so
+  // undo returns to the styled text as it was just now.
+  const resetStyle = (): void => {
+    save();
+    const html = resetTextStyle(ref.current?.innerHTML ?? '', document);
+    mutate('Reset text styling', () => updateElementProps(element.id, { html }));
+    ref.current?.focus();
+  };
+
   // The toolbar is PORTALED to document.body: the app shell animates with a
   // transform, which would otherwise hijack position:fixed (a transformed
   // ancestor becomes the containing block) and strand the toolbar mid-page.
@@ -353,6 +363,16 @@ function TextEl({ element }: { element: LeafElement & { type: 'text' } }): JSX.E
               }}
             />
           </label>
+          <span class="nm-rte-sep" />
+          <button
+            type="button"
+            class="nm-rte-btn"
+            data-testid="rte-reset-style"
+            title="Reset styling to the block and template defaults"
+            onClick={resetStyle}
+          >
+            <RemoveFormatting size={15} />
+          </button>
         </div>,
         document.body,
       )

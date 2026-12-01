@@ -3,6 +3,7 @@
 // Google font (curated list incl. Hebrew-capable families — serialized as
 // mj-font), base font size, body width, page background and the color palette
 // (quick-pick chips in the color fields).
+import { MJML_DEFAULT_FONT_PX } from './canvas-styles.js';
 import { parseLineHeight, parseParagraphSpacing } from './decimal.js';
 import { CommitInput } from './CommitInput.js';
 import type { JSX } from 'preact';
@@ -85,8 +86,9 @@ export function SettingsPanel(): JSX.Element {
           type="number"
           min={10}
           max={24}
-          value={st.baseFontSize ?? 16}
-          onChange={(e) => updateSettings({ baseFontSize: Number((e.target as HTMLInputElement).value) || 16 })}
+          placeholder={`${MJML_DEFAULT_FONT_PX} (default)`}
+          value={st.baseFontSize ?? ''}
+          onChange={(e) => updateSettings({ baseFontSize: Number((e.target as HTMLInputElement).value) || undefined })}
         />
       </label>
 

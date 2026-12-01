@@ -19,7 +19,7 @@ import {
   mutate,
   viewportMode,
 } from './state.js';
-import { borderCss, paddingCss, radiusCss, type Style } from './canvas-styles.js';
+import { MJML_DEFAULT_FONT_PX, borderCss, paddingCss, radiusCss, type Style } from './canvas-styles.js';
 import { ElementRenderer } from './elements.tsx';
 import type { DesignRow } from './model.js';
 
@@ -66,7 +66,7 @@ export function Canvas(): JSX.Element {
     backgroundColor: '#ffffff',
   };
   if (st.fontFamily) bodyStyle.fontFamily = `${st.fontFamily}, Helvetica, Arial, sans-serif`;
-  if (st.baseFontSize) bodyStyle.fontSize = `${st.baseFontSize}px`;
+  bodyStyle.fontSize = `${st.baseFontSize ?? MJML_DEFAULT_FONT_PX}px`;
   if (st.lineHeight) bodyStyle.lineHeight = String(st.lineHeight);
   const pGap = typeof st.paragraphSpacing === 'number' ? st.paragraphSpacing : null;
   if (pGap !== null) (bodyStyle as Record<string, string>)['--nm-p-gap'] = `${pGap}px`;
