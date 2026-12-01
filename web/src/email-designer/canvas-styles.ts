@@ -36,5 +36,8 @@ export function headingSizeCss(level: string, settings: DesignSettings): string 
   return `${Math.round((HEADING_SIZE_EMS[level] ?? 1) * (settings.baseFontSize ?? 16))}px`;
 }
 
+/** What MJML sends when nothing sets a size — never the app's own text size. */
+export const MJML_DEFAULT_FONT_PX = 13;
+
 /** The default content padding mj-text/image/button get when none is set. */
 export const DEFAULT_CONTENT_PADDING = '10px 25px';

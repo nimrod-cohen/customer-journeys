@@ -32,5 +32,6 @@ export {
   MoreVertical,
   Baseline,
   Highlighter,
+  RemoveFormatting,
   GalleryHorizontalEnd,
 } from 'lucide-preact';

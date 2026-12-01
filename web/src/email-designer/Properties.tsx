@@ -24,6 +24,7 @@ import {
 } from './state.js';
 import { saveRowAsComponent } from './component-actions.js';
 import { FONT_SIZE_EMS, type Align, type Border, type Radius, type Spacing } from './model.js';
+import { resetTextStyle } from './reset-text-style.js';
 import { AssetPicker } from './AssetPicker.tsx';
 import { ImageEditor } from './ImageEditor.tsx';
 import { apiBaseUrl } from '../api/client.js';
@@ -429,6 +430,23 @@ function ElementPanel({ id }: { id: string }): JSX.Element {
             />
           </Field>
           <PaddingField value={el.props.padding} onCommit={(v) => commit({ padding: v })} />
+          <button
+            type="button"
+            class="nm-btn"
+            data-testid="prop-reset-text-style"
+            onClick={() => {
+              // Read at click time: clicking here just blurred (and saved) the text.
+              const cur = findElement(id);
+              if (cur?.type !== 'text') return;
+              const html = resetTextStyle(cur.props.html ?? '', document);
+              mutate('Reset text styling', () => updateElementProps(id, { html }));
+            }}
+          >
+            Reset text styling
+          </button>
+          <p class="nm-props-hint">
+            Removes sizes, fonts and colors set inside the text, so it follows the settings above and the template&apos;s.
+          </p>
           <p class="nm-props-hint">Double-click the text on the canvas to edit and format it.</p>
           <p class="nm-props-hint">
             Personalize with <code>{'{{customer.first_name}}'}</code> — shorthand for{' '}

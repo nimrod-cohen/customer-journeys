@@ -241,6 +241,10 @@ function headToMjml(settings: DesignSettings): string {
     parts.push(`<mj-font name="${esc(fam)}" href="${esc(href)}" />`);
     attributeParts.push(`<mj-all font-family="${esc(`${fam}, Helvetica, Arial, sans-serif`)}" />`);
   }
+  // A block without a size of its own takes the template's base size, as the canvas shows.
+  if (settings.baseFontSize) {
+    attributeParts.push(`<mj-text font-size="${settings.baseFontSize}px" />`);
+  }
   // The email-wide default line height for every text block (mj-text also carries
   // headings and lists). A block's own line-height is on its element and wins.
   if (settings.lineHeight) {
