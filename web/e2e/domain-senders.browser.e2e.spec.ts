@@ -62,6 +62,7 @@ test('domains list → setup screen: save, verify via SES DKIM, then manage send
   await expect(page.getByTestId('sender-row')).toContainText('support@mail.acme.com');
 
   // Remove the sender via the styled confirm.
+  await page.locator('[data-testid^="sender-actions-"]').click();
   await page.getByTestId('sender-delete').click();
   await page.getByTestId('app-dialog').waitFor();
   await page.getByTestId('dialog-confirm').click();

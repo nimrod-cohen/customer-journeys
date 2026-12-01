@@ -2656,6 +2656,39 @@ export const createDomainSender: Handler = async (ctx, pool, req) => {
   }
 };
 
+/**
+ * PATCH /domain-senders/:id — change a sender's name and/or address. Every email that
+ * uses it picks up the change (they reference its id). The address must stay on the
+ * sender's own domain, which is the one verified for it. Scoped; a foreign id 404s.
+ */
+export const updateDomainSender: Handler = async (ctx, pool, req) => {
+  const id = req.params.id!;
+  const b = asObject(req.body);
+  const sel = scopedQuery(ctx.workspaceId, 'SELECT domain, name, email FROM domain_senders WHERE id = $1', [id]);
+  const { rows: cur } = await pool.query<{ domain: string; name: string; email: string }>(sel.text, sel.values);
+  if (!cur[0]) return ok({ error: 'not found' }, 404);
+  const name = b.name === undefined ? cur[0].name : String(b.name ?? '').trim();
+  const email = b.email === undefined ? cur[0].email : String(b.email ?? '').trim().toLowerCase();
+  if (!name) return ok({ error: 'sender name is required' }, 400);
+  const m = SENDER_EMAIL_RE.exec(email);
+  if (!m) return ok({ error: 'a valid email address is required' }, 400);
+  if (m[1] !== cur[0].domain) return ok({ error: `the address must stay on ${cur[0].domain}` }, 400);
+  try {
+    const { rows } = await pool.query(
+      `UPDATE domain_senders SET name = $2, email = $3 WHERE workspace_id = $1 AND id = $4
+       RETURNING id, domain, name, email, created_at`,
+      [ctx.workspaceId, name, email, id],
+    );
+    if (!rows[0]) return ok({ error: 'not found' }, 404);
+    return ok({ sender: rows[0] });
+  } catch (e) {
+    if ((e as { code?: string }).code === '23505') {
+      return ok({ error: 'that email is already a sender' }, 409);
+    }
+    throw e;
+  }
+};
+
 /** DELETE /domain-senders/:id — remove a sender. Scoped. */
 export const deleteDomainSender: Handler = async (ctx, pool, req) => {
   const q = scopedQuery(ctx.workspaceId, 'DELETE FROM domain_senders WHERE id = $1', [req.params.id!]);
@@ -8761,6 +8794,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'DELETE /sending-domains/:id': deleteSendingDomain,
   'GET /domain-senders': listDomainSenders,
   'POST /domain-senders': createDomainSender,
+  'PATCH /domain-senders/:id': updateDomainSender,
   'DELETE /domain-senders/:id': deleteDomainSender,
   'GET /topics': listTopics,
   'POST /topics': createTopic,

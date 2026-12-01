@@ -225,7 +225,7 @@ function gridToMjml(grid: GridElement, base: number, dir: 'rtl' | 'ltr', spaced:
  * of consecutive leaf elements grouped into single-column sections and each grid
  * becoming its own multi-column section.
  */
-function rowToMjml(row: DesignRow, base: number, dir: 'rtl' | 'ltr', spaced: boolean): string {
+function rowToMjml(row: DesignRow, base: number, dir: 'rtl' | 'ltr', spaced: boolean, defaultBg: string | undefined): string {
   if (row.elements.length === 0) return '';
   const sections: string[] = [];
   let run: LeafElement[] = [];
@@ -247,7 +247,7 @@ function rowToMjml(row: DesignRow, base: number, dir: 'rtl' | 'ltr', spaced: boo
 
   const p = row.props ?? {};
   const a = attrs({
-    'background-color': p.bgColor,
+    'background-color': p.bgColor || defaultBg,
     padding: padding(p.padding) ?? '0px',
     border: border(p.border),
     'border-radius': radius(p.radius),
@@ -320,7 +320,9 @@ export function designToMjml(design: EmailDesign): string {
     width: `${settings.bodyWidth ?? DEFAULT_BODY_WIDTH}px`,
     'background-color': settings.bgColor,
   });
+  // The page background shows AROUND the email, which the canvas draws on white.
+  const defaultBg = settings.bgColor ? '#ffffff' : undefined;
   // A linked component row sends the component's own rows in its place.
-  const rows = expandComponents(design.rows).map((r) => rowToMjml(r, base, dir, spaced)).join('');
+  const rows = expandComponents(design.rows).map((r) => rowToMjml(r, base, dir, spaced, defaultBg)).join('');
   return `<mjml>${head}<mj-body${bodyAttrs}>${rows}</mj-body></mjml>`;
 }

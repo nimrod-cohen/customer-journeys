@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.0',
+    date: '2026-12-01',
+    changes: [
+      'Emails with a page background now arrive as designed: the email itself stays white, and the color shows only around it.',
+      'Edit a sender’s name and address on its sending domain, instead of removing and re-adding it.',
+    ],
+  },
+  {
     version: '0.171.0',
     date: '2026-12-01',
     changes: [
