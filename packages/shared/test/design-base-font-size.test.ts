@@ -15,7 +15,7 @@ describe('template base font size', () => {
     expect(designToMjml(design({ baseFontSize: 18 }))).toContain('<mj-text font-size="18px" />');
   });
   it('a block with its own size still wins', () => {
-    expect(designToMjml(design({ baseFontSize: 20 }, 'sm'))).toMatch(/<mj-text[^>]*font-size="18px"[^>]*><p>hi/);
+    expect(designToMjml(design({ baseFontSize: 20 }, 'sm'))).toMatch(/<mj-text[^>]*font-size="18px"[^>]*><p[^>]*>hi/);
   });
   it('unset → no default emitted', () => {
     expect(designToMjml(design({}))).not.toContain('font-size');

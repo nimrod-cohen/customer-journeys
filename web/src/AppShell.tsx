@@ -89,6 +89,7 @@ function screenFor(path: string): JSX.Element {
   if (path === '/settings/domains') return <WorkspaceSettings tab="domains" />;
   if (path === '/settings/whatsapp') return <WorkspaceSettings tab="whatsapp" />;
   if (path === '/settings/topics') return <WorkspaceSettings tab="topics" />;
+  if (path === '/settings/theme') return <WorkspaceSettings tab="theme" />;
   if (path === '/settings/api-keys') return <WorkspaceSettings tab="api-keys" />;
   if (path === '/settings/ai-access') return <WorkspaceSettings tab="ai-access" />;
   if (path.startsWith('/settings/domains/')) {

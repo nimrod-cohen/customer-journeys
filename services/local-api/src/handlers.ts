@@ -173,6 +173,7 @@ import {
 } from './transactional-send.js';
 import { createSmtpEmailClient, smtpTransportFromEnv, buildIcs } from '@cdp/email';
 import { renderExpression } from '@cdp/shared';
+import { parseThemeColors } from '@cdp/shared/email-design';
 import { describeDeliveryStatus } from './delivery-status.js';
 import { isPolicyBlock } from '@cdp/service-feedback';
 import { loadMailHealth } from './mail-health.js';
@@ -861,6 +862,15 @@ export const getWorkspaceSettings: Handler = async (ctx, pool) => {
   });
 };
 
+/** GET /workspace/theme-colors — the named colors the email designer offers. */
+export const getThemeColors: Handler = async (ctx, pool) => {
+  const { rows } = await pool.query<{ colors: unknown }>(
+    "SELECT settings->'theme_colors' AS colors FROM workspaces WHERE id = $1",
+    [ctx.workspaceId],
+  );
+  return ok({ colors: Array.isArray(rows[0]?.colors) ? rows[0].colors : [] });
+};
+
 /** PUT /workspace/settings — merge allowed settings (owner). */
 export const updateWorkspaceSettings: Handler = async (ctx, pool, req) => {
   const b = asObject(req.body);
@@ -951,6 +961,11 @@ export const updateWorkspaceSettings: Handler = async (ctx, pool, req) => {
     } else {
       return ok({ error: 'quiet_hours must be an array of windows (or null)' }, 400);
     }
+  }
+  if (b.theme_colors !== undefined) {
+    const parsed = parseThemeColors(b.theme_colors);
+    if ('error' in parsed) return ok({ error: parsed.error }, 400);
+    patch.theme_colors = parsed.colors;
   }
   if (Object.keys(patch).length === 0) return ok({ error: 'no recognized settings' }, 400);
   const { rows } = await pool.query(
@@ -8692,6 +8707,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'PATCH /company/users': updateCompanyUser,
   'DELETE /company/users/:userId': removeCompanyUser,
   'GET /workspace/settings': getWorkspaceSettings,
+  'GET /workspace/theme-colors': getThemeColors,
   'PUT /workspace/settings': updateWorkspaceSettings,
   'GET /company/ses-config': getCompanySesConfig,
   'PUT /company/ses-config': putCompanySesConfig,

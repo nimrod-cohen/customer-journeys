@@ -5,6 +5,7 @@
 // (quick-pick chips in the color fields).
 import { MJML_DEFAULT_FONT_PX } from './canvas-styles.js';
 import { parseLineHeight, parseParagraphSpacing } from './decimal.js';
+import { ColorChips } from './ColorChips.tsx';
 import { CommitInput } from './CommitInput.js';
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
@@ -146,10 +147,11 @@ export function SettingsPanel(): JSX.Element {
             onChange={(e) => updateSettings({ bgColor: (e.target as HTMLInputElement).value || undefined })}
           />
         </div>
+        <ColorChips value={st.bgColor} onPick={(bgColor) => updateSettings({ bgColor })} />
       </label>
 
       <label class="nm-prop-field">
-        <span class="nm-prop-label">Color palette</span>
+        <span class="nm-prop-label">Colors for this email only</span>
         <div class="nm-list-items">
           {(st.colors ?? []).map((c) => (
             <div key={c.name} class="nm-list-item-row">
@@ -190,6 +192,7 @@ export function SettingsPanel(): JSX.Element {
             </button>
           </div>
         </div>
+        <p class="nm-props-hint">For colors every email can use, see Workspace settings → Theme colors.</p>
       </label>
     </div>
   );

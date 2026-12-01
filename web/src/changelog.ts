@@ -18,6 +18,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.170.0',
+    date: '2026-12-01',
+    changes: [
+      'Theme colors: name your brand colors in Workspace settings → Theme colors, and the email designer offers them wherever you pick a color, including text and highlight.',
+    ],
+  },
+  {
+    version: '0.169.1',
+    date: '2026-12-01',
+    changes: [
+      'Email designer: pasting text no longer adds space around a text block that you could not remove. The gaps between paragraphs stay. Already-saved emails pick this up the next time they are saved.',
+    ],
+  },
+  {
     version: '0.169.0',
     date: '2026-12-01',
     changes: [

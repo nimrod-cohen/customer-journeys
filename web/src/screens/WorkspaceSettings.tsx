@@ -2,6 +2,7 @@
 // (members + roles + lowercase-emails policy) and "Sending domains" (per-workspace
 // domains, §10). Company-level workspace management lives on the Company settings
 // page. Scoped to the token.
+import { ThemeColors } from './ThemeColors.js';
 import { McpTokens } from './McpTokens.js';
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../store/session.js';
@@ -16,7 +17,7 @@ import { TopicsPanel } from './Topics.tsx';
 import { IngestKeys } from './IngestKeys.tsx';
 import { WhatsAppSettingsPanel } from './WhatsAppSettings.tsx';
 
-type SettingsTab = 'workspace' | 'domains' | 'whatsapp' | 'topics' | 'api-keys' | 'ai-access';
+type SettingsTab = 'workspace' | 'domains' | 'whatsapp' | 'topics' | 'theme' | 'api-keys' | 'ai-access';
 
 /** A quiet-hours window (UI shape): from (startDay, startMin) to (endDay, endMin). */
 type QuietWin = { startDay: number; startMin: number; endDay: number; endMin: number };
@@ -212,6 +213,16 @@ export function WorkspaceSettings({ tab = 'workspace' }: { tab?: SettingsTab }) 
         </button>
         <button
           type="button"
+          data-testid="settings-tab-theme"
+          class={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${
+            tab === 'theme' ? 'border-brand-500 text-ink-900' : 'border-transparent text-stone-500 hover:text-ink-800'
+          }`}
+          onClick={() => navigate('/settings/theme')}
+        >
+          Theme colors
+        </button>
+        <button
+          type="button"
           data-testid="settings-tab-api-keys"
           class={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${
             tab === 'api-keys' ? 'border-brand-500 text-ink-900' : 'border-transparent text-stone-500 hover:text-ink-800'
@@ -238,6 +249,8 @@ export function WorkspaceSettings({ tab = 'workspace' }: { tab?: SettingsTab }) 
         <WhatsAppSettingsPanel />
       ) : tab === 'topics' ? (
         <TopicsPanel />
+      ) : tab === 'theme' ? (
+        <ThemeColors />
       ) : tab === 'api-keys' ? (
         <IngestKeys />
       ) : tab === 'ai-access' ? (

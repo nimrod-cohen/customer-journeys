@@ -25,6 +25,7 @@ import {
 import { saveRowAsComponent } from './component-actions.js';
 import { FONT_SIZE_EMS, type Align, type Border, type Radius, type Spacing } from './model.js';
 import { resetTextStyle } from './reset-text-style.js';
+import { ColorChips } from './ColorChips.tsx';
 import { AssetPicker } from './AssetPicker.tsx';
 import { ImageEditor } from './ImageEditor.tsx';
 import { apiBaseUrl } from '../api/client.js';
@@ -90,7 +91,6 @@ function SelectField({ label, value, options, onCommit }: { label: string; value
 }
 
 function ColorField({ label, value, onCommit }: { label: string; value: string | undefined; onCommit: (v: string | undefined) => void }): JSX.Element {
-  const palette = settings.value.colors ?? [];
   return (
     <Field label={label}>
       <div class="nm-color-field">
@@ -108,13 +108,7 @@ function ColorField({ label, value, onCommit }: { label: string; value: string |
           </button>
         ) : null}
       </div>
-      {palette.length ? (
-        <div class="nm-palette-chips">
-          {palette.map((c) => (
-            <button key={c.name} type="button" class="nm-palette-chip" title={c.name} style={{ backgroundColor: c.value }} onClick={() => onCommit(c.value)} />
-          ))}
-        </div>
-      ) : null}
+      <ColorChips value={value} onPick={onCommit} />
     </Field>
   );
 }
@@ -186,6 +180,7 @@ function BorderField({ value, onCommit }: { value: Border | undefined; onCommit:
         </select>
         <input type="color" value={v.color ?? '#000000'} onChange={(e) => set({ color: (e.target as HTMLInputElement).value })} />
       </div>
+      <ColorChips value={v.color} onPick={(color) => set({ color })} />
     </Field>
   );
 }

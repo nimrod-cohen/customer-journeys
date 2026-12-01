@@ -23,6 +23,7 @@ import { Card, Field, Input, PageHeader, Select } from '../ui/kit.js';
 import { EmailDesigner } from '../email-designer/EmailDesigner.tsx';
 import { designToMjml } from '../email-designer/mjml-serializer.js';
 import { emptyDesign, isEmailDesign, type EmailDesign } from '../email-designer/model.js';
+import { useThemeColors } from '../store/themeColors.js';
 import { useComponentsHost } from '../store/emailComponents.js';
 import { restorePendingHistory, takePendingHistory, type HistoryEntry } from '../email-designer/state.js';
 
@@ -100,6 +101,7 @@ export function TemplateEditor({
   const [mjml, setMjml] = useState('');
   // Edit history from earlier sessions, so the History panel survives leaving.
   const [savedHistory, setSavedHistory] = useState<HistoryEntry[]>([]);
+  const themeColors = useThemeColors();
   const components = useComponentsHost(() => liveDesign.current.settings);
 
   // Load an existing template; a design-less (old-editor) template opens empty
@@ -446,7 +448,7 @@ export function TemplateEditor({
       ) : null}
       {error ? <p class="mb-3 text-sm text-rose-600">{error}</p> : null}
 
-      {loadedKey ? <EmailDesigner design={design} onChange={onDesignChange} documentKey={loadedKey} components={components} history={savedHistory} /> : null}
+      {loadedKey ? <EmailDesigner design={design} onChange={onDesignChange} documentKey={loadedKey} components={components} history={savedHistory} themeColors={themeColors} /> : null}
 
       {/* The emitted MJML is an implementation detail — not shown to users. Kept in
           the DOM (hidden) so the e2e suite can still assert the serializer output. */}
