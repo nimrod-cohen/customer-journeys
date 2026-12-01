@@ -46,6 +46,8 @@ import {
   insertOnEdge,
   insertAfterBranch,
   deleteNode,
+  setPaused,
+  pausingEndsJourney,
   moveSubtree,
   moveAfterBranch,
   duplicateSubtree,
@@ -633,6 +635,29 @@ export function AutomationDetail({ id }: { id?: string }) {
     }
   };
 
+  // Pause / resume one step. Part of the DRAFT, so it takes effect on publish.
+  const togglePause = async (node: CanvasNode, paused: boolean): Promise<void> => {
+    if (paused && pausingEndsJourney(model, node.id)) {
+      const ok = await askConfirm({
+        title: 'Pause this branch?',
+        message: "Nothing comes after this branch, so people who reach it will finish the journey there. They can't re-enter it.",
+        confirmLabel: 'Pause branch',
+      });
+      if (!ok) return;
+    }
+    const next = setPaused(model, node.id, paused);
+    setModel(next);
+    clearPublish();
+    try {
+      await persist(next);
+      await reloadList();
+      showToast(`Step ${paused ? 'paused' : 'resumed'} in the draft. Publish to apply it.`, { tone: 'success' });
+    } catch (err) {
+      setModel(model);
+      showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' });
+    }
+  };
+
   // Start a Move / Duplicate placement: the canvas then asks the user to pick a
   // destination (+). (No server call yet — the splice happens on pick.)
   const startPlacement = (op: 'move' | 'duplicate', node: CanvasNode): void => {
@@ -1118,6 +1143,7 @@ export function AutomationDetail({ id }: { id?: string }) {
             model={model}
             onInsert={(edge) => setPaletteEdge(edge)}
             onInsertAfterBranch={startMergeInsert}
+            onTogglePause={togglePause}
             onDelete={remove}
             onOpen={(node) => void openEditor(node)}
             publishErrors={publishErrors}

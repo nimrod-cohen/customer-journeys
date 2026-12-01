@@ -20,6 +20,9 @@ export * from './timezone.js';
 // The single email-channel readiness rule (local-api readiness + automation runner).
 export * from './email-readiness.js';
 
+// Paused automation steps: what they skip and where people carry on.
+export * from './paused-steps.js';
+
 /**
  * The placeholder name a new automation gets when none was typed. Publishing
  * such an automation adopts the version name, since the publish dialog is the

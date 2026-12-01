@@ -25,11 +25,19 @@ const DEF: AutomationDefinition = {
   },
 };
 
+const withPaused = (ids: string[]): AutomationDefinition => ({
+  ...DEF,
+  nodes: Object.fromEntries(
+    Object.entries(DEF.nodes).map(([id, n]) => [id, ids.includes(id) ? { ...n, paused: true } : n]),
+  ) as AutomationDefinition['nodes'],
+});
+
 interface FakeOpts {
   conditionMatches?: boolean;
   claimWins?: boolean;
   startNode?: string;
   updatedAt?: string;
+  pausedNodes?: string[];
 }
 
 function makeDeps(opts: FakeOpts = {}) {
@@ -62,7 +70,7 @@ function makeDeps(opts: FakeOpts = {}) {
       if (/FROM automations WHERE/.test(text)) {
         // The runner now reads automations.status alongside the definition (§9B
         // phase 7 pause gate) — only an 'active' automation advances.
-        return { rows: [{ definition: DEF, status: 'active' }] as unknown as T[] };
+        return { rows: [{ definition: withPaused(opts.pausedNodes ?? []), status: 'active' }] as unknown as T[] };
       }
       if (/UPDATE automation_enrollments[\s\S]*RETURNING/.test(text)) {
         // The CAS claim.
@@ -153,5 +161,28 @@ describe('runEnrollment', () => {
       dispatchQueueUrl: 'q',
     };
     expect(await runEnrollment(deps, 'missing')).toMatchObject({ result: 'skipped' });
+  });
+
+  it('a paused send is passed over and the next step still runs', async () => {
+    const { deps, sqsBodies } = makeDeps({ pausedNodes: ['a'] });
+    expect(await runEnrollment(deps, 'e1')).toMatchObject({ result: 'parked', node: 'w' });
+    expect(sqsBodies).toEqual([]);
+  });
+
+  it('a paused If runs nothing inside it', async () => {
+    const { deps, sqsBodies } = makeDeps({ pausedNodes: ['c'] });
+    expect(await runEnrollment(deps, 'e1')).toMatchObject({ result: 'completed' });
+    expect(sqsBodies).toEqual([]);
+  });
+
+  it('someone already inside a paused If moves past it, without sending', async () => {
+    const { deps, sqsBodies } = makeDeps({ pausedNodes: ['c'], startNode: 'a' });
+    expect(await runEnrollment(deps, 'e1')).toMatchObject({ result: 'completed' });
+    expect(sqsBodies).toEqual([]);
+  });
+
+  it('coming off a paused step, a wait still waits in full', async () => {
+    const { deps } = makeDeps({ pausedNodes: ['a'], startNode: 'a' });
+    expect(await runEnrollment(deps, 'e1')).toMatchObject({ result: 'parked', node: 'w' });
   });
 });

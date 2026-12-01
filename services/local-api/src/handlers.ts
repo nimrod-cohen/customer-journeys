@@ -155,7 +155,7 @@ import {
   type IdentityResult,
 } from './identity.js';
 import { postmasterFromEnv, syncDomainWithPostmaster } from './postmaster.js';
-import { customerMerge, UNTITLED_AUTOMATION_NAME, type TemplateJs } from '@cdp/shared';
+import { customerMerge, skippedSteps, UNTITLED_AUTOMATION_NAME, type TemplateJs } from '@cdp/shared';
 import { makeTemplateJs, customerJsObject } from '@cdp/shared/js-sandbox';
 import {
   parseTransactionalRequest,
@@ -2648,6 +2648,39 @@ export const createDomainSender: Handler = async (ctx, pool, req) => {
       [ctx.workspaceId, domain, name, email],
     );
     return ok({ sender: rows[0] }, 201);
+  } catch (e) {
+    if ((e as { code?: string }).code === '23505') {
+      return ok({ error: 'that email is already a sender' }, 409);
+    }
+    throw e;
+  }
+};
+
+/**
+ * PATCH /domain-senders/:id — change a sender's name and/or address. Every email that
+ * uses it picks up the change (they reference its id). The address must stay on the
+ * sender's own domain, which is the one verified for it. Scoped; a foreign id 404s.
+ */
+export const updateDomainSender: Handler = async (ctx, pool, req) => {
+  const id = req.params.id!;
+  const b = asObject(req.body);
+  const sel = scopedQuery(ctx.workspaceId, 'SELECT domain, name, email FROM domain_senders WHERE id = $1', [id]);
+  const { rows: cur } = await pool.query<{ domain: string; name: string; email: string }>(sel.text, sel.values);
+  if (!cur[0]) return ok({ error: 'not found' }, 404);
+  const name = b.name === undefined ? cur[0].name : String(b.name ?? '').trim();
+  const email = b.email === undefined ? cur[0].email : String(b.email ?? '').trim().toLowerCase();
+  if (!name) return ok({ error: 'sender name is required' }, 400);
+  const m = SENDER_EMAIL_RE.exec(email);
+  if (!m) return ok({ error: 'a valid email address is required' }, 400);
+  if (m[1] !== cur[0].domain) return ok({ error: `the address must stay on ${cur[0].domain}` }, 400);
+  try {
+    const { rows } = await pool.query(
+      `UPDATE domain_senders SET name = $2, email = $3 WHERE workspace_id = $1 AND id = $4
+       RETURNING id, domain, name, email, created_at`,
+      [ctx.workspaceId, name, email, id],
+    );
+    if (!rows[0]) return ok({ error: 'not found' }, 404);
+    return ok({ sender: rows[0] });
   } catch (e) {
     if ((e as { code?: string }).code === '23505') {
       return ok({ error: 'that email is already a sender' }, 409);
@@ -5275,8 +5308,11 @@ async function runAutomationPublishGate(
 
   // Load each send node's copy envelope (scoped) → compute the ordered gaps. A copy
   // from another workspace never resolves here, so it can never satisfy the gate.
-  const sendTemplateIds = Object.values(def.nodes ?? {})
-    .map((n) => n as { type?: string; kind?: string; template_id?: string })
+  // Paused steps never send, so they need no envelope and no verified domain.
+  const skipped = skippedSteps(def);
+  const sendTemplateIds = Object.entries(def.nodes ?? {})
+    .filter(([nodeId]) => !skipped.has(nodeId))
+    .map(([, n]) => n as { type?: string; kind?: string; template_id?: string })
     .filter((n) => n.type === 'action' && n.kind === 'send')
     .map((n) => n.template_id)
     .filter((t): t is string => typeof t === 'string' && t.length > 0);
@@ -5531,6 +5567,15 @@ export const publishAutomation: Handler = async (ctx, pool, req) => {
          name = CASE WHEN btrim(name) IN ('', $7) THEN $8 ELSE name END
        WHERE workspace_id = $5 AND id = $6`,
       [JSON.stringify(def), triggerSegmentId, triggerOn, versionId, ctx.workspaceId, id, UNTITLED_AUTOMATION_NAME, name],
+    );
+
+    // People waiting on a step that is now paused move on at the next sweep instead of
+    // sitting out a wait that no longer exists.
+    await client.query(
+      `UPDATE automation_enrollments SET next_run_at = now()
+        WHERE workspace_id = $1 AND automation_id = $2 AND status = 'active'
+          AND next_run_at > now() AND current_node = ANY($3::text[])`,
+      [ctx.workspaceId, id, [...skippedSteps(def).keys()]],
     );
 
     // (e) backfill on the SAME client so the just-set status='active' is visible to
@@ -8749,6 +8794,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'DELETE /sending-domains/:id': deleteSendingDomain,
   'GET /domain-senders': listDomainSenders,
   'POST /domain-senders': createDomainSender,
+  'PATCH /domain-senders/:id': updateDomainSender,
   'DELETE /domain-senders/:id': deleteDomainSender,
   'GET /topics': listTopics,
   'POST /topics': createTopic,

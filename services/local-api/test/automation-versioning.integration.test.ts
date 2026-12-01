@@ -279,6 +279,39 @@ describeMaybe('automation versioning + publish-scope (real Postgres)', () => {
     expect((res.body as { version: number }).version).toBe(1);
   });
 
+  it('a paused email step is exempt from the publish gate; a paused trigger is a 400', async () => {
+    const copy = await makeCopy(WS, { subject: null, sender_id: null, to_address: '{{customer.email}}' });
+    const def = sendDef(copy);
+    const paused = { ...def, nodes: { ...def.nodes, send: { ...def.nodes.send, paused: true } } };
+    const camp = await makeAutomation(WS, paused);
+    const res = await call(world.env, 'POST', `/automations/${camp}/publish`, { token: tok(), body: { name: 'p', scope: 'forward' } });
+    expect(res.status).toBe(200);
+
+    const bad = { ...def, nodes: { ...def.nodes, trigger: { ...def.nodes.trigger, paused: true } } };
+    const r2 = await call(world.env, 'PUT', `/automations/${camp}/draft`, { token: tok(), body: { definition: bad } });
+    expect(r2.status).toBe(400);
+  });
+
+  it('publishing a paused wait wakes the people waiting on it, and nobody else', async () => {
+    const def = linearDef();
+    const paused = { ...def, nodes: { ...def.nodes, wait1: { ...def.nodes.wait1, paused: true } } };
+    const camp = await makeAutomation(WS, paused);
+    const other = await makeAutomation(WS, def);
+    const p = await world.pool.query<{ id: string }>(
+      "INSERT INTO profiles (workspace_id, external_id, email) VALUES ($1,'paused-w','paused-w@x.test') RETURNING id", [WS]);
+    for (const a of [camp, other]) {
+      await world.pool.query(
+        "INSERT INTO automation_enrollments (workspace_id, automation_id, profile_id, current_node, status, next_run_at) VALUES ($1,$2,$3,'wait1','active', now() + interval '5 days')",
+        [WS, a, p.rows[0]!.id]);
+    }
+    await call(world.env, 'POST', `/automations/${camp}/publish`, { token: tok(), body: { name: 'p', scope: 'forward' } });
+    const due = await world.pool.query<{ automation_id: string }>(
+      'SELECT automation_id FROM automation_enrollments WHERE workspace_id = $1 AND profile_id = $2 AND next_run_at <= now()', [WS, p.rows[0]!.id]);
+    expect(due.rows.map((r) => r.automation_id)).toEqual([camp]);
+    await world.pool.query('DELETE FROM automation_enrollments WHERE workspace_id = $1 AND profile_id = $2', [WS, p.rows[0]!.id]);
+    await world.pool.query('DELETE FROM profiles WHERE workspace_id = $1 AND id = $2', [WS, p.rows[0]!.id]);
+  });
+
   it('POST /publish requires a name', async () => {
     const camp = await makeAutomation(WS, linearDef());
     const res = await call(world.env, 'POST', `/automations/${camp}/publish`, { token: tok(), body: { scope: 'forward' } });

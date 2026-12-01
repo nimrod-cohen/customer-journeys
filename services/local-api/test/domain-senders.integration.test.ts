@@ -146,6 +146,27 @@ describeMaybe('sending domains + senders via API (real Postgres)', () => {
     expect((await delDomain(tok(), id)).status).toBe(200); // now removable
   });
 
+  it('edits a sender in place: name and address, on its own domain, within the workspace', async () => {
+    await verifiedDomain('mail.acme.com');
+    const add = async (n: string, m: string) => ((await addSender(tok(), n, m)).body as { sender: { id: string } }).sender.id;
+    const id = await add('Support', 'support@mail.acme.com');
+    await add('Sales', 'sales@mail.acme.com');
+    const edit = (token: string, body: unknown) =>
+      dispatch({ method: 'PATCH', path: `/domain-senders/${id}`, authorization: token, query: {}, body }, e());
+
+    const res = await edit(tok(), { name: 'עמוס חלפון', email: 'Amos@mail.acme.com' });
+    expect(res.status).toBe(200);
+    expect((res.body as { sender: unknown }).sender).toMatchObject({ id, name: 'עמוס חלפון', email: 'amos@mail.acme.com' });
+
+    expect((await edit(tok(), { name: ' ' })).status).toBe(400);
+    expect((await edit(tok(), { email: 'nope' })).status).toBe(400);
+    expect((await edit(tok(), { email: 'amos@elsewhere.com' })).status).toBe(400); // another domain
+    expect((await edit(tok(), { email: 'sales@mail.acme.com' })).status).toBe(409); // taken
+    expect((await edit(tokenFor(OTHER_OWNER, OTHER), { name: 'X' })).status).toBe(404); // foreign
+    const { rows } = await pool.query('SELECT name, email FROM domain_senders WHERE id = $1', [id]);
+    expect(rows[0]).toEqual({ name: 'עמוס חלפון', email: 'amos@mail.acme.com' });
+  });
+
   it('is workspace-scoped: another workspace neither sees nor can mutate these', async () => {
     const id = await verifiedDomain('mail.acme.com');
     await addSender(tok(), 'Support', 'support@mail.acme.com');

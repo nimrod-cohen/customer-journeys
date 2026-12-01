@@ -8,7 +8,7 @@
 //     the trigger or to remove the last reachable exit.
 // Every result is re-checked by the server's validateAutomationDefinition before
 // save (the structural gate). These functions are pure + unit-tested first.
-import { windowMinutes } from '@cdp/shared';
+import { branchMerge, pauseUnit, windowMinutes } from '@cdp/shared';
 import {
   buildDefinition,
   parseDefinition,
@@ -457,62 +457,7 @@ function conditionMerge(
   def: AutomationDefinition,
   conditionId: string,
 ): { S: Set<string>; C: string | undefined } {
-  const cond = def.nodes[conditionId] as { onTrue?: string; onFalse?: string };
-  const arms = [cond.onTrue, cond.onFalse].filter((a): a is string => typeof a === 'string' && a.length > 0);
-  if (arms.length < 2) return { S: new Set([conditionId]), C: undefined };
-
-  // Common descendants of ALL arms (inclusive of each arm target).
-  const reachSets = arms.map((a) => reachableFrom(def, a));
-  let common = new Set(reachSets[0]);
-  for (const r of reachSets.slice(1)) common = new Set([...common].filter((id) => r.has(id)));
-  if (common.size === 0) return { S: new Set([conditionId]), C: undefined };
-
-  // C = the shallowest common node (nearest the condition) by longest-path depth.
-  const depth = computeDepthsLocal(def);
-  let C: string | undefined;
-  let best = Infinity;
-  for (const id of common) {
-    const d = depth.get(id) ?? Infinity;
-    if (d < best) {
-      best = d;
-      C = id;
-    }
-  }
-  if (!C) return { S: new Set([conditionId]), C: undefined };
-
-  // S = everything reachable from the condition that is NOT reachable from C and is
-  // not C itself (the strictly-in-branch nodes whose boundary edges feed C).
-  const fromCond = reachableFrom(def, conditionId);
-  const belowC = reachableFrom(def, C);
-  const S = new Set<string>();
-  for (const id of fromCond) if (!belowC.has(id)) S.add(id);
-  S.add(conditionId);
-  return { S, C };
-}
-
-/** Longest-path depth (local copy — layout.ts owns the canvas one). */
-function computeDepthsLocal(def: AutomationDefinition): Map<string, number> {
-  const depth = new Map<string, number>();
-  depth.set(def.startNode, 0);
-  const ids = Object.keys(def.nodes);
-  let changed = true;
-  let guard = ids.length + 1;
-  while (changed && guard-- > 0) {
-    changed = false;
-    for (const id of ids) {
-      const d = depth.get(id);
-      if (d === undefined) continue;
-      const node = def.nodes[id];
-      if (!node) continue;
-      for (const e of outgoingEdges(id, node)) {
-        if ((depth.get(e.to) ?? -1) < d + 1) {
-          depth.set(e.to, d + 1);
-          changed = true;
-        }
-      }
-    }
-  }
-  return depth;
+  return branchMerge(def, conditionId);
 }
 
 /**
@@ -1017,3 +962,20 @@ function plural(n: number, unit: string): string {
 
 /** The display type re-export (cards key their icon/colour off it). */
 export { displayType };
+
+/** Pause or resume a step (a paused step is skipped; a paused If skips its arms too). */
+export function setPaused(model: CanvasModel, id: string, paused: boolean): CanvasModel {
+  return {
+    ...model,
+    nodes: model.nodes.map((cn) => {
+      if (cn.id !== id) return cn;
+      const { paused: _was, ...rest } = cn.node;
+      return { id, node: (paused ? { ...rest, paused: true } : rest) as DslNode };
+    }),
+  };
+}
+
+/** Would pausing this step leave nothing to carry on to (the journey would end there)? */
+export function pausingEndsJourney(model: CanvasModel, id: string): boolean {
+  return pauseUnit(buildDefinition(model), id).next === null;
+}

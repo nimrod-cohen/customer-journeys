@@ -88,6 +88,7 @@ export const ROUTE_TABLE: Readonly<Record<RouteKey, Capability | null>> = {
   // sender stays an owner-level manage_sending_domain action.
   'GET /domain-senders': 'manage_content',
   'POST /domain-senders': 'manage_sending_domain',
+  'PATCH /domain-senders/:id': 'manage_sending_domain',
   'DELETE /domain-senders/:id': 'manage_sending_domain',
 
   // --- topics (subscription management — manage_content) ---

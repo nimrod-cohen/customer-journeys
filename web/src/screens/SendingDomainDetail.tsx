@@ -20,7 +20,7 @@ async function copyValue(text: string, label: string): Promise<void> {
     showToast('Could not copy — copy it manually', { tone: 'error' });
   }
 }
-import { Badge, Button, Card, Input, PageHeader } from '../ui/kit.js';
+import { ActionMenu, Badge, Button, Card, Input, PageHeader } from '../ui/kit.js';
 
 interface DnsRecord {
   role: string;
@@ -134,6 +134,7 @@ function DomainEditor({ id }: { id: string }) {
   // sender inputs
   const [sName, setSName] = useState('');
   const [sLocal, setSLocal] = useState('');
+  const [editing, setEditing] = useState<Sender | null>(null);
   const [sBusy, setSBusy] = useState(false);
   const [sError, setSError] = useState('');
 
@@ -478,7 +479,18 @@ function DomainEditor({ id }: { id: string }) {
                 {senders.length === 0 ? (
                   <li class="text-sm text-stone-400">No senders for this domain yet.</li>
                 ) : (
-                  senders.map((s) => (
+                  senders.map((s) =>
+                    editing?.id === s.id ? (
+                      <SenderEditRow
+                        key={s.id}
+                        sender={s}
+                        onCancel={() => setEditing(null)}
+                        onSaved={async () => {
+                          setEditing(null);
+                          await load();
+                        }}
+                      />
+                    ) : (
                     <li
                       data-testid="sender-row"
                       key={s.id}
@@ -488,11 +500,17 @@ function DomainEditor({ id }: { id: string }) {
                         <span class="font-medium text-ink-900">{s.name}</span>{' '}
                         <span class="text-stone-500">&lt;{s.email}&gt;</span>
                       </span>
-                      <Button data-testid="sender-delete" variant="danger" size="sm" onClick={() => removeSender(s)}>
-                        Remove
-                      </Button>
+                      <ActionMenu
+                        data-testid={`sender-actions-${s.id}`}
+                        label="Sender actions"
+                        items={[
+                          { label: 'Edit sender', 'data-testid': 'sender-edit', onSelect: () => setEditing(s) },
+                          { label: 'Remove sender', danger: true, 'data-testid': 'sender-delete', onSelect: () => removeSender(s) },
+                        ]}
+                      />
                     </li>
-                  ))
+                    ),
+                  )
                 )}
               </ul>
             </>
@@ -500,5 +518,61 @@ function DomainEditor({ id }: { id: string }) {
         </Card>
       </div>
     </section>
+  );
+}
+
+/** A sender row being edited. The domain part is fixed: it is the verified one. */
+function SenderEditRow({ sender, onCancel, onSaved }: { sender: Sender; onCancel: () => void; onSaved: () => Promise<void> }) {
+  const [name, setName] = useState(sender.name);
+  const [local, setLocal] = useState(sender.email.slice(0, sender.email.lastIndexOf('@')));
+  const [error, setError] = useState('');
+  const valid = !!name.trim() && !!local.trim();
+
+  const save = async (): Promise<void> => {
+    setError('');
+    try {
+      await api.patch(`/domain-senders/${sender.id}`, { body: { name: name.trim(), email: `${local.trim()}@${sender.domain}` } });
+      await onSaved();
+      showToast('Sender saved', { tone: 'success' });
+    } catch (e) {
+      setError((e as { error?: string })?.error ?? 'Could not save the sender.');
+    }
+  };
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') onCancel();
+  };
+
+  return (
+    <li data-testid="sender-edit-row" class="rounded-lg bg-stone-50 px-3 py-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <Input
+          data-testid="sender-edit-name"
+          aria-label="Sender name"
+          dir="auto"
+          class="min-w-[9rem] flex-1"
+          value={name}
+          onInput={(e: Event) => setName((e.target as HTMLInputElement).value)}
+          onKeyDown={onKeyDown}
+        />
+        <span class="flex min-w-[12rem] flex-1 items-center rounded-lg border border-stone-300 bg-surface pr-2 focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-400/30">
+          <input
+            data-testid="sender-edit-local"
+            aria-label="Address before the @"
+            class="w-full bg-transparent px-3 py-2 font-mono text-sm outline-none"
+            value={local}
+            onInput={(e: Event) => setLocal((e.target as HTMLInputElement).value)}
+            onKeyDown={onKeyDown}
+          />
+          <span class="whitespace-nowrap font-mono text-sm text-stone-400">@{sender.domain}</span>
+        </span>
+        <Button data-testid="sender-edit-save" disabled={!valid} onClick={() => save()}>
+          Save
+        </Button>
+        <Button data-testid="sender-edit-cancel" variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+      {error ? <p class="mt-2 text-sm text-rose-600">{error}</p> : null}
+    </li>
   );
 }

@@ -18,6 +18,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.0',
+    date: '2026-12-01',
+    changes: [
+      'Emails with a page background now arrive as designed: the email itself stays white, and the color shows only around it.',
+      'Edit a sender’s name and address on its sending domain, instead of removing and re-adding it.',
+    ],
+  },
+  {
+    version: '0.171.0',
+    date: '2026-12-01',
+    changes: [
+      'Pause a step in an automation from its ⋮ menu: people skip it and carry on to the next step. Pausing an If skips everything inside its branches too. Takes effect when you publish.',
+    ],
+  },
+  {
     version: '0.170.1',
     date: '2026-12-01',
     changes: [
