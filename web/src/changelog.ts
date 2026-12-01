@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.170.1',
+    date: '2026-12-01',
+    changes: [
+      'Company settings no longer shows a red issue badge for companies that send email through the internal mail server when everything is connected.',
+    ],
+  },
+  {
     version: '0.170.0',
     date: '2026-12-01',
     changes: [

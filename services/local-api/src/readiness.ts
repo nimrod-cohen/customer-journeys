@@ -121,7 +121,7 @@ export function computeReadiness(i: ReadinessInputs): WorkspaceReadiness {
 
   // Scope split for the settings-nav indicators.
   const resendReady = i.hasResendConnector && i.resendFromSet;
-  const emailProviderOk = resendReady || i.hasSesConnector; // a provider is CONNECTED (company-level)
+  const emailProviderOk = resendReady || i.hasSesConnector || i.hasSmtpConnector === true; // a provider is CONNECTED (company-level)
   const companyErrorCount = (emailProviderOk ? 0 : 1) + (i.hasSmsConnector ? 0 : 1);
   // Sending-domain gaps (a verified domain + a sender) are shown UNLESS email is already
   // covered by a ready Resend connector (Resend verifies its own domain, so no in-app
