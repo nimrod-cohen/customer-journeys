@@ -220,3 +220,19 @@ describe('computeReadiness — Google Postmaster', () => {
     expect(r.checks.find((c) => c.id === 'postmaster')).toBeUndefined();
   });
 });
+
+describe('company badge with the internal mail server', () => {
+  const inputs = {
+    hasResendConnector: false, resendFromSet: false, hasSesConnector: false, hasSmtpConnector: true,
+    verifiedDomainCount: 1, senderCount: 1, hasSmsConnector: true, hasWhatsappConnector: true, r2Configured: true,
+  };
+  it('counts it as a connected email provider', () => {
+    const r = computeReadiness(inputs);
+    expect(r.errorCount).toBe(0);
+    expect(r.companyErrorCount).toBe(0);
+    expect(r.workspaceErrorCount).toBe(0);
+  });
+  it('still flags a company with no email provider', () => {
+    expect(computeReadiness({ ...inputs, hasSmtpConnector: false }).companyErrorCount).toBe(1);
+  });
+});
