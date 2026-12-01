@@ -233,4 +233,62 @@ describeMaybe('MCP server (real HTTP + Postgres)', () => {
     // A token from another workspace's owner cannot be revoked from here.
     expect((await call(world.env, 'DELETE', `/workspace/mcp-tokens/${tid}`, { token: tokenFor(OWNER, WS) })).status).toBe(404);
   });
+
+  // Access is the SAME rule as sign-in: company role, not just a workspace_users row.
+  describe('whose tokens work', () => {
+    const CO = 'e7180000-0000-4000-8000-0000000000c1';
+    const CO_B = 'e7180000-0000-4000-8000-0000000000c2';
+    const WS_C = 'e7180000-0000-4000-8000-0000000000a3';
+    const USER = 'e7180000-0000-4000-8000-0000000000b3';
+    const ADMIN = 'e7180000-0000-4000-8000-0000000000b4';
+
+    async function wipe(): Promise<void> {
+      await world.pool.query('DELETE FROM workspace_users WHERE workspace_id = $1', [WS_C]);
+      await world.pool.query('DELETE FROM workspaces WHERE id = $1', [WS_C]);
+      await world.pool.query('DELETE FROM company_users WHERE user_id = $1', [USER]);
+      await world.pool.query('DELETE FROM companies WHERE id = ANY($1::uuid[])', [[CO, CO_B]]);
+      await world.pool.query('DELETE FROM platform_admins WHERE user_id = $1', [ADMIN]);
+    }
+    beforeAll(async () => {
+      await wipe();
+      await world.pool.query("INSERT INTO companies (id, name) VALUES ($1,'MCP co'),($2,'MCP other co')", [CO, CO_B]);
+      await world.pool.query("INSERT INTO workspaces (id, name, status, company_id) VALUES ($1,'C','active',$2)", [WS_C, CO]);
+      await world.pool.query("INSERT INTO users (id, email) VALUES ($1,'mcp-cu@x.test'),($2,'mcp-admin@x.test') ON CONFLICT DO NOTHING", [USER, ADMIN]);
+      await world.pool.query("INSERT INTO company_users (company_id, user_id, role) VALUES ($1,$2,'owner')", [CO, USER]);
+      await world.pool.query('INSERT INTO platform_admins (user_id) VALUES ($1)', [ADMIN]);
+    });
+    afterAll(wipe);
+
+    const mint = async (user: string) => {
+      const r = await call(world.env, 'POST', '/workspace/mcp-tokens', { token: tokenFor(user, WS_C), body: { name: 'T' } });
+      expect(r.status).toBe(201);
+      return (r.body as { token: string }).token;
+    };
+    const ping = async (t: string) => (await mcp({ jsonrpc: '2.0', id: 1, method: 'ping' }, `Bearer ${t}`)).status;
+
+    it('a company owner with no workspace_users row; follows their role and company', async () => {
+      const t = await mint(USER);
+      expect(await ping(t)).toBe(200);
+      const set = (company: string, role: string) =>
+        world.pool.query('UPDATE company_users SET company_id = $1, role = $2 WHERE user_id = $3', [company, role, USER]);
+      await set(CO, 'accounting');
+      expect(await ping(t)).toBe(401);
+      await set(CO_B, 'owner');
+      expect(await ping(t)).toBe(401);
+      await set(CO, 'marketer');
+      expect(await ping(t)).toBe(401); // no grant on this workspace
+      await world.pool.query("INSERT INTO workspace_users (workspace_id, user_id, role) VALUES ($1,$2,'marketer')", [WS_C, USER]);
+      expect(await ping(t)).toBe(200);
+      await world.pool.query("UPDATE workspaces SET status = 'suspended' WHERE id = $1", [WS_C]);
+      expect(await ping(t)).toBe(401);
+      await world.pool.query("UPDATE workspaces SET status = 'active' WHERE id = $1", [WS_C]);
+    });
+
+    it('a system admin, until they stop being one', async () => {
+      const t = await mint(ADMIN);
+      expect(await ping(t)).toBe(200);
+      await world.pool.query('DELETE FROM platform_admins WHERE user_id = $1', [ADMIN]);
+      expect(await ping(t)).toBe(401);
+    });
+  });
 });
