@@ -30,6 +30,8 @@ import { expandComponents } from './components.js';
 
 const DEFAULT_BODY_WIDTH = 600;
 const DEFAULT_BASE_FONT = 16;
+/** The line height of an email that sets none — what the canvas shows and what is sent. */
+export const DEFAULT_LINE_HEIGHT = 1.5;
 
 /** Escape a value placed into an MJML/HTML ATTRIBUTE. */
 function esc(value: string): string {
@@ -280,9 +282,7 @@ function headToMjml(settings: DesignSettings): string {
   }
   // The email-wide default line height for every text block (mj-text also carries
   // headings and lists). A block's own line-height is on its element and wins.
-  if (settings.lineHeight) {
-    attributeParts.push(`<mj-text line-height="${esc(String(settings.lineHeight))}" />`);
-  }
+  attributeParts.push(`<mj-text line-height="${esc(String(settings.lineHeight || DEFAULT_LINE_HEIGHT))}" />`);
   if (rtl) {
     attributeParts.push('<mj-text css-class="cdp-rtl" align="right" />');
   }

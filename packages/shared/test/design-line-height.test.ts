@@ -1,7 +1,7 @@
 // The email's default line height (Template settings) — every text block inherits
 // it unless the block sets its own.
 import { describe, it, expect } from 'vitest';
-import { designToMjml, type EmailDesign } from '../src/email-design/index.js';
+import { DEFAULT_LINE_HEIGHT, designToMjml, type EmailDesign } from '../src/email-design/index.js';
 
 const design = (settings: Record<string, unknown>, lineHeight?: number): EmailDesign =>
   ({
@@ -21,7 +21,7 @@ describe('template line height', () => {
     expect(mjml).toMatch(/<mj-text[^>]*line-height="2"[^>]*><p[^>]*>hi<\/p><\/mj-text>/);
   });
 
-  it('unset → no default emitted (MJML keeps its own)', () => {
-    expect(designToMjml(design({}))).not.toContain('line-height="');
+  it('unset → sends the line height the canvas shows, not MJML\'s tighter own', () => {
+    expect(designToMjml(design({}))).toContain(`<mj-text line-height="${DEFAULT_LINE_HEIGHT}" />`);
   });
 });

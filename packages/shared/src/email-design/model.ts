@@ -24,7 +24,7 @@ export interface DesignSettings {
   /** Base font size in px (default 16) — size keys scale from it. */
   readonly baseFontSize?: number;
   /**
-   * Default line height for all text (a multiplier, e.g. 1.5). Unset → MJML's own.
+   * Default line height for all text (a multiplier, e.g. 1.5). Unset → DEFAULT_LINE_HEIGHT.
    * A block's own `lineHeight` still overrides it.
    */
   readonly lineHeight?: number;

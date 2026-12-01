@@ -99,7 +99,7 @@ export function SettingsPanel(): JSX.Element {
           class="nm-prop-input"
           data-testid="settings-line-height"
           inputMode="decimal"
-          placeholder="Default (e.g. 1.5)"
+          placeholder="Default (1.5)"
           value={st.lineHeight}
           parse={parseLineHeight}
           onCommit={(v) => updateSettings({ lineHeight: v })}
