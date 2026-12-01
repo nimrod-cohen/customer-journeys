@@ -8,7 +8,7 @@
 // types. condition `ast` is the §8 AstNode reused verbatim (branch conditions
 // compile through @cdp/segments).
 import { validateAst, type AstNode } from '@cdp/segments';
-import { isExpressionSpec, isLiteralSpec, isJsSpec, type ValueSpec } from '@cdp/shared';
+import { skippedSteps, isExpressionSpec, isLiteralSpec, isJsSpec, type ValueSpec } from '@cdp/shared';
 import { isMedium, isTextMedium, type Medium } from '@cdp/channels';
 import { validateExitRules, type ExitRule } from './exit-rules-dsl.js';
 
@@ -103,6 +103,8 @@ export interface WaitTimeOfDay {
  * condition is re-checked every sweep until met or capped.
  */
 export interface WaitNode {
+  /** Skipped by the runner; an If also skips everything in its arms (paused-steps.ts). */
+  readonly paused?: boolean;
   readonly type: 'wait';
   /** Relative delay: either {seconds} or an ISO-8601 duration string. */
   readonly delay?: WaitDelaySeconds | string;
@@ -130,6 +132,8 @@ export interface WaitNode {
 
 /** A condition (branch) node — routes via the §8 compiler (reuses AstNode). */
 export interface ConditionNode {
+  /** Skipped by the runner; an If also skips everything in its arms (paused-steps.ts). */
+  readonly paused?: boolean;
   readonly type: 'condition';
   /** Optional human label for the branch (e.g. "VIP?"), shown on the canvas card.
    *  Purely cosmetic — never affects routing or validation. */
@@ -153,6 +157,8 @@ export type WebhookMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
  * isolated failure that never crashes the tick).
  */
 export interface WebhookAction {
+  /** Skipped by the runner; an If also skips everything in its arms (paused-steps.ts). */
+  readonly paused?: boolean;
   readonly type: 'action';
   readonly kind: 'webhook';
   /** Target URL — http(s) ONLY (a model-layer SSRF pre-check; full IP/host
@@ -177,6 +183,8 @@ export interface WebhookAction {
 /** An action node — a send or a set_attribute side effect (§9B). For webhook
  *  actions use the {@link WebhookAction} shape (also part of the Node union). */
 export interface ActionNode {
+  /** Skipped by the runner; an If also skips everything in its arms (paused-steps.ts). */
+  readonly paused?: boolean;
   readonly type: 'action';
   readonly kind: 'send' | 'set_attribute' | 'set_journey';
   /**
@@ -240,6 +248,8 @@ export interface ActionNode {
  * days are allowed. TYPES + STRUCTURAL validation only this phase (no runner exec).
  */
 export interface HourOfDayWindowNode {
+  /** Skipped by the runner; an If also skips everything in its arms (paused-steps.ts). */
+  readonly paused?: boolean;
   readonly type: 'hour_of_day_window';
   /** Window start hour, integer 0–23 (inclusive). LEGACY — used when `startMin` absent. */
   readonly startHour: number;
@@ -387,6 +397,14 @@ function validateNodeFields(id: string, node: Node, nodes: Record<string, unknow
       );
     }
   };
+
+  const paused = (node as { paused?: unknown }).paused;
+  if (paused !== undefined && typeof paused !== 'boolean') {
+    throw new Error(`validateAutomationDefinition: node "${id}" paused must be true or false`);
+  }
+  if (paused === true && (node.type === 'trigger' || node.type === 'exit')) {
+    throw new Error(`validateAutomationDefinition: ${node.type} "${id}" can't be paused`);
+  }
 
   switch (node.type) {
     case 'trigger':
@@ -837,6 +855,7 @@ export function collectSendNodeEnvelopeGaps(
   envelopes: Readonly<Record<string, SendNodeEnvelope | undefined>>,
 ): SendNodeEnvelopeGap[] {
   const gaps: SendNodeEnvelopeGap[] = [];
+  const skipped = skippedSteps(def);
   const seen = new Set<string>();
   const queue: string[] = [def.startNode];
   while (queue.length > 0) {
@@ -845,7 +864,8 @@ export function collectSendNodeEnvelopeGaps(
     seen.add(id);
     const node = def.nodes[id];
     if (!node) continue;
-    if (node.type === 'action' && (node as ActionNode).kind === 'send') {
+    // A paused step never sends, so it may be incomplete.
+    if (!skipped.has(id) && node.type === 'action' && (node as ActionNode).kind === 'send') {
       const act = node as ActionNode;
       const medium: Medium = act.medium ?? 'email';
       if (isTextMedium(medium)) {

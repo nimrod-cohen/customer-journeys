@@ -18,6 +18,8 @@ Tell the user which step is left for them.
 - Node ids are any short unique strings ("t", "send1", "wait2", ...).
 
 ### Node types
+Any step except the trigger and exits may carry "paused": true: it is skipped and people carry on after it
+(a paused If also skips everything in its arms). Keep existing "paused" flags when editing.
 - Trigger: {"type":"trigger","kind":"segment_entry"|"event"|"profile"|"manual","next":"<id>", "label"?}
   - event: "eventType" (required) + optional "filter" (payload rule, see Rules — fields "payload.<key>").
   - profile: "profileChange": "created"|"updated"|"any".

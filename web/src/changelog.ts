@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.171.0',
+    date: '2026-12-01',
+    changes: [
+      'Pause a step in an automation from its ⋮ menu: people skip it and carry on to the next step. Pausing an If skips everything inside its branches too. Takes effect when you publish.',
+    ],
+  },
+  {
     version: '0.170.1',
     date: '2026-12-01',
     changes: [

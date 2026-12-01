@@ -155,7 +155,7 @@ import {
   type IdentityResult,
 } from './identity.js';
 import { postmasterFromEnv, syncDomainWithPostmaster } from './postmaster.js';
-import { customerMerge, UNTITLED_AUTOMATION_NAME, type TemplateJs } from '@cdp/shared';
+import { customerMerge, skippedSteps, UNTITLED_AUTOMATION_NAME, type TemplateJs } from '@cdp/shared';
 import { makeTemplateJs, customerJsObject } from '@cdp/shared/js-sandbox';
 import {
   parseTransactionalRequest,
@@ -5275,8 +5275,11 @@ async function runAutomationPublishGate(
 
   // Load each send node's copy envelope (scoped) → compute the ordered gaps. A copy
   // from another workspace never resolves here, so it can never satisfy the gate.
-  const sendTemplateIds = Object.values(def.nodes ?? {})
-    .map((n) => n as { type?: string; kind?: string; template_id?: string })
+  // Paused steps never send, so they need no envelope and no verified domain.
+  const skipped = skippedSteps(def);
+  const sendTemplateIds = Object.entries(def.nodes ?? {})
+    .filter(([nodeId]) => !skipped.has(nodeId))
+    .map(([, n]) => n as { type?: string; kind?: string; template_id?: string })
     .filter((n) => n.type === 'action' && n.kind === 'send')
     .map((n) => n.template_id)
     .filter((t): t is string => typeof t === 'string' && t.length > 0);
@@ -5531,6 +5534,15 @@ export const publishAutomation: Handler = async (ctx, pool, req) => {
          name = CASE WHEN btrim(name) IN ('', $7) THEN $8 ELSE name END
        WHERE workspace_id = $5 AND id = $6`,
       [JSON.stringify(def), triggerSegmentId, triggerOn, versionId, ctx.workspaceId, id, UNTITLED_AUTOMATION_NAME, name],
+    );
+
+    // People waiting on a step that is now paused move on at the next sweep instead of
+    // sitting out a wait that no longer exists.
+    await client.query(
+      `UPDATE automation_enrollments SET next_run_at = now()
+        WHERE workspace_id = $1 AND automation_id = $2 AND status = 'active'
+          AND next_run_at > now() AND current_node = ANY($3::text[])`,
+      [ctx.workspaceId, id, [...skippedSteps(def).keys()]],
     );
 
     // (e) backfill on the SAME client so the just-set status='active' is visible to

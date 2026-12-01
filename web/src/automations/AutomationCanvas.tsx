@@ -6,6 +6,7 @@
 // Delete. This component is pure UI: state (the CanvasModel) lives in the screen.
 import type { JSX } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
+import { skippedSteps } from '@cdp/shared';
 import { ActionMenu } from '../ui/kit.js';
 import { useStore } from '../store/store.js';
 import { appearanceStore } from '../store/appearance.js';
@@ -81,6 +82,7 @@ export function AutomationCanvas({
   onInsert,
   onInsertAfterBranch,
   onDelete,
+  onTogglePause,
   onOpen,
   publishErrors,
   placement,
@@ -97,6 +99,8 @@ export function AutomationCanvas({
   /** Insert a step AFTER a condition's branch (the merge (+) below the join). */
   onInsertAfterBranch?: (conditionId: string) => void;
   onDelete: (node: CanvasNode) => void | Promise<void>;
+  /** Pause / resume a step. */
+  onTogglePause?: (node: CanvasNode, paused: boolean) => void | Promise<void>;
   /** Open a node's config editor (card click / "Edit step"). */
   onOpen: (node: CanvasNode) => void;
   /** Per-node publish-gate reasons (node id → message), surfaced on the card. */
@@ -121,6 +125,9 @@ export function AutomationCanvas({
   channels?: { email: boolean; sms: boolean; whatsapp: boolean } | null;
 }): JSX.Element {
   const layout = layoutDefinition(buildDefinition(model));
+
+  // Steps that won't run: paused ones, and everything inside a paused If.
+  const skipped = skippedSteps(buildDefinition(model));
 
   // The merge (+) anchor for EVERY condition whose arms rejoin a single continuation —
   // ONE per owning If, each on its OWN staggered sub-run. When NESTED Ifs share a
@@ -548,6 +555,9 @@ export function AutomationCanvas({
           // skips it (ignored as if it doesn't exist). Show it greyed + a badge.
           const sendMedium = ((cn.node as { medium?: string }).medium ?? 'email') as 'email' | 'sms' | 'whatsapp';
           const inactiveSend = dt === 'send' && channels != null && channels[sendMedium] === false;
+          const isPaused = cn.node.paused === true;
+          const isSkipped = skipped.has(cn.id);
+          const muted = inactiveSend || isSkipped;
           // Raise the card whose menu is open ABOVE sibling cards so its dropdown
           // (which can extend down past the card) paints over — and stays clickable
           // over — the next card, instead of being intercepted by it.
@@ -559,15 +569,17 @@ export function AutomationCanvas({
               data-testid={`node-${dt}`}
               data-node-id={cn.id}
               data-selected={isSelected ? 'true' : undefined}
+              data-paused={isPaused ? 'true' : undefined}
+              data-skipped={isSkipped ? 'true' : undefined}
               data-inactive={inactiveSend ? 'true' : undefined}
               class={`group absolute rounded-xl border shadow-card ${
                 raised || isSelected ? 'z-20' : 'z-10'
-              } ${inactiveSend ? 'bg-stone-100/70' : 'bg-surface'} ${
+              } ${muted ? 'bg-stone-100/70' : 'bg-surface'} ${
                 isSelected
                   ? 'ring-2 ring-inset ring-brand-500 border-brand-400'
                   : publishErr
                     ? 'ring-1 ring-inset ring-rose-300 border-stone-200'
-                    : inactiveSend
+                    : muted
                       ? 'border-dashed border-stone-300'
                       : 'ring-1 ring-inset ring-stone-200 border-stone-200'
               }`}
@@ -619,12 +631,20 @@ export function AutomationCanvas({
                 >
                   <span
                     class={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
-                      inactiveSend ? 'bg-stone-100 text-stone-500 ring-stone-200' : NODE_STYLE[dt] ?? NODE_STYLE.exit
+                      muted ? 'bg-stone-100 text-stone-500 ring-stone-200' : NODE_STYLE[dt] ?? NODE_STYLE.exit
                     }`}
                   >
                     {TYPE_LABEL[dt] ?? dt}
                   </span>
-                  <p class={`mt-1.5 truncate text-sm font-medium ${inactiveSend ? 'text-stone-400' : 'text-ink-900'}`}>
+                  {isSkipped ? (
+                    <span
+                      data-testid={isPaused ? 'node-paused' : 'node-skipped'}
+                      class="ml-1.5 inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200"
+                    >
+                      {isPaused ? 'Paused' : 'Skipped'}
+                    </span>
+                  ) : null}
+                  <p class={`mt-1.5 truncate text-sm font-medium ${muted ? 'text-stone-400' : 'text-ink-900'}`}>
                     {nodeSummary(cn)}
                   </p>
                 </button>
@@ -642,6 +662,11 @@ export function AutomationCanvas({
                       ...(isExit
                         ? []
                         : [
+                            {
+                              label: isPaused ? 'Resume step' : 'Pause step',
+                              'data-testid': 'node-toggle-pause',
+                              onSelect: () => onTogglePause?.(cn, !isPaused),
+                            },
                             {
                               label: 'Move to…',
                               'data-testid': 'node-move',

@@ -21,6 +21,7 @@
 import { SendMessageCommand } from '@aws-sdk/client-sqs';
 import {
   isEmailChannelReady,
+  skippedSteps,
   isValidTimeZone,
   isJsSpec,
   resolveValueSpec,
@@ -314,7 +315,21 @@ async function chainTick(
   // is DISABLED is skipped (ignored as if the step doesn't exist).
   const channels = await resolveChannels(read, workspaceId);
 
+  const skipped = skippedSteps(definition);
+
   for (;;) {
+    // A paused step (or one inside a paused If) is passed over. This also moves on
+    // someone who was already waiting there when it was paused.
+    const carryOn = skipped.get(currentNodeId);
+    if (carryOn === null) {
+      return { boundary: { kind: 'complete', node: currentNodeId }, writes, sends, webhooks, steps };
+    }
+    if (carryOn !== undefined) {
+      currentNodeId = carryOn;
+      arrival = 'arrived';
+      state = { ...state, current_node: currentNodeId, next_run_at: null };
+    }
+
     if (steps >= MAX_STEPS_PER_TICK) {
       return { boundary: { kind: 'maxSteps', node: currentNodeId }, writes, sends, webhooks, steps };
     }
