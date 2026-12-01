@@ -18,7 +18,7 @@ describe('template line height', () => {
 
   it("a block's own line height still wins (it is on the element)", () => {
     const mjml = designToMjml(design({ lineHeight: 1.6 }, 2));
-    expect(mjml).toMatch(/<mj-text[^>]*line-height="2"[^>]*><p>hi<\/p><\/mj-text>/);
+    expect(mjml).toMatch(/<mj-text[^>]*line-height="2"[^>]*><p[^>]*>hi<\/p><\/mj-text>/);
   });
 
   it('unset → no default emitted (MJML keeps its own)', () => {

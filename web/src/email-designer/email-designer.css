@@ -636,6 +636,11 @@
    client does; with the Template setting: exactly the compiled margin. */
 .nm-text-editable p { margin: 1em 0; }
 .nm-p-gap .nm-text-editable p { margin: 0 0 var(--nm-p-gap); }
+/* The block's padding is the space around it: no gap above its first paragraph or below
+   its last, and an empty <p> takes no room (mirrors trimParagraphEdges in the serializer). */
+.nm-text-editable p:empty { display: none; }
+.nm-text-editable[data-p-first] > p:nth-child(1 of :not(p:empty)) { margin-top: 0; }
+.nm-text-editable[data-p-last] > p:nth-last-child(1 of :not(p:empty)) { margin-bottom: 0; }
 .nm-text-editable ul { list-style: disc; }
 .nm-text-editable ol { list-style: decimal; }
 .nm-text-editable ul ul { list-style: circle; }

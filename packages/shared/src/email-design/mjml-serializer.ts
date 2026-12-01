@@ -84,9 +84,42 @@ function sizePx(key: string | undefined, base: number): number | undefined {
   return em === undefined ? undefined : Math.round(em * base);
 }
 
+/**
+ * A text block's padding is the space around it, so the gap above its first paragraph
+ * and below its last is not sent — only the gaps BETWEEN paragraphs. Without this a
+ * pasted `<p>` adds space no control can remove. `spaced`: the template sets its own
+ * paragraph spacing (a gap below only). Whole `margin` shorthands, because the inlined
+ * template rule is one too. The canvas mirrors this (paste-insert.ts + the CSS).
+ */
+function trimParagraphEdges(html: string, spaced: boolean): string {
+  const src = html.replace(/<p(?:\s[^>]*)?><\/p>/gi, '');
+  const first = /^\s*<p(?=[\s>])[^>]*>/i.exec(src);
+  let last: RegExpExecArray | null = null;
+  if (/<\/p>\s*$/i.test(src)) {
+    const open = /<p(?=[\s>])[^>]*>/gi;
+    for (let m = open.exec(src); m; m = open.exec(src)) last = m;
+  }
+  const firstAt = first ? first[0].search(/</) : -1;
+  if (last && last.index === firstAt) return withMargin(src, firstAt, last[0], '0');
+  let out = src;
+  // The last one first, so the first one's position is still right.
+  if (last) out = withMargin(out, last.index, last[0], spaced ? '0' : '1em 0 0');
+  if (first && !spaced) out = withMargin(out, firstAt, first[0].trimStart(), '0 0 1em');
+  return out;
+}
+
+/** Set `margin` on the opening tag `tag` found at `at`, after whatever it already sets. */
+function withMargin(html: string, at: number, tag: string, margin: string): string {
+  const styled = /(\sstyle\s*=\s*)(["'])(.*?)\2/i.exec(tag);
+  const next = styled
+    ? tag.replace(styled[0], () => `${styled[1]}${styled[2]}${styled[3]!.trim() ? styled[3]!.replace(/[;\s]+$/, '') + ';' : ''}margin:${margin}${styled[2]}`)
+    : tag.replace(/>$/, ` style="margin:${margin}">`);
+  return html.slice(0, at) + next + html.slice(at + tag.length);
+}
+
 // ── Leaf serializers ─────────────────────────────────────────────────────────
 
-function leafToMjml(el: LeafElement, base: number, dir: 'rtl' | 'ltr'): string {
+function leafToMjml(el: LeafElement, base: number, dir: 'rtl' | 'ltr', spaced: boolean): string {
   switch (el.type) {
     case 'heading': {
       const p = el.props;
@@ -110,7 +143,7 @@ function leafToMjml(el: LeafElement, base: number, dir: 'rtl' | 'ltr'): string {
         'line-height': p.lineHeight,
         padding: padding(p.padding) ?? '10px 25px',
       });
-      return `<mj-text${a}>${p.html}</mj-text>`;
+      return `<mj-text${a}>${trimParagraphEdges(p.html, spaced)}</mj-text>`;
     }
     case 'image': {
       const p = el.props;
@@ -168,7 +201,7 @@ function leafToMjml(el: LeafElement, base: number, dir: 'rtl' | 'ltr'): string {
 
 // ── Grid / row serializers ───────────────────────────────────────────────────
 
-function gridToMjml(grid: GridElement, base: number, dir: 'rtl' | 'ltr'): string {
+function gridToMjml(grid: GridElement, base: number, dir: 'rtl' | 'ltr', spaced: boolean): string {
   const cells = grid.children
     .map((cell) => {
       const p = cell.props ?? {};
@@ -179,7 +212,7 @@ function gridToMjml(grid: GridElement, base: number, dir: 'rtl' | 'ltr'): string
         border: border(p.border),
         'border-radius': radius(p.radius),
       });
-      const inner = cell.elements.map((el) => leafToMjml(el, base, dir)).join('');
+      const inner = cell.elements.map((el) => leafToMjml(el, base, dir, spaced)).join('');
       return `<mj-column${a}>${inner}</mj-column>`;
     })
     .join('');
@@ -192,20 +225,20 @@ function gridToMjml(grid: GridElement, base: number, dir: 'rtl' | 'ltr'): string
  * of consecutive leaf elements grouped into single-column sections and each grid
  * becoming its own multi-column section.
  */
-function rowToMjml(row: DesignRow, base: number, dir: 'rtl' | 'ltr'): string {
+function rowToMjml(row: DesignRow, base: number, dir: 'rtl' | 'ltr', spaced: boolean): string {
   if (row.elements.length === 0) return '';
   const sections: string[] = [];
   let run: LeafElement[] = [];
   const flush = (): void => {
     if (run.length === 0) return;
-    const inner = run.map((el) => leafToMjml(el, base, dir)).join('');
+    const inner = run.map((el) => leafToMjml(el, base, dir, spaced)).join('');
     sections.push(`<mj-section padding="0px"><mj-column>${inner}</mj-column></mj-section>`);
     run = [];
   };
   for (const el of row.elements as readonly DesignElement[]) {
     if (el.type === 'grid') {
       flush();
-      sections.push(gridToMjml(el, base, dir));
+      sections.push(gridToMjml(el, base, dir, spaced));
     } else {
       run.push(el);
     }
@@ -280,12 +313,14 @@ export function designToMjml(design: EmailDesign): string {
   const base = settings.baseFontSize ?? DEFAULT_BASE_FONT;
   const dir: 'rtl' | 'ltr' = settings.direction === 'rtl' ? 'rtl' : 'ltr';
 
+  const spaced = typeof settings.paragraphSpacing === 'number' && Number.isFinite(settings.paragraphSpacing);
+
   const head = headToMjml(settings);
   const bodyAttrs = attrs({
     width: `${settings.bodyWidth ?? DEFAULT_BODY_WIDTH}px`,
     'background-color': settings.bgColor,
   });
   // A linked component row sends the component's own rows in its place.
-  const rows = expandComponents(design.rows).map((r) => rowToMjml(r, base, dir)).join('');
+  const rows = expandComponents(design.rows).map((r) => rowToMjml(r, base, dir, spaced)).join('');
   return `<mjml>${head}<mj-body${bodyAttrs}>${rows}</mj-body></mjml>`;
 }

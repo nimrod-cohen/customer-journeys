@@ -3,7 +3,7 @@
 // text element is contenteditable with a floating formatting toolbar (bold/
 // italic/underline/lists/link/size) producing inline HTML that mj-text accepts.
 import { cleanPastedHtml } from './paste-html.js';
-import { useRef, useState, useCallback, useEffect } from 'preact/hooks';
+import { useRef, useState, useCallback, useEffect, useLayoutEffect } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import type { JSX } from 'preact';
 import {
@@ -28,6 +28,7 @@ import {
 import { askText } from '../ui/dialog.tsx';
 import { showToast } from '../ui/toast.tsx';
 import { textWasCleared } from './text-guard.js';
+import { insertPasted, markEdgeParagraphs } from './paste-insert.js';
 import { resetTextStyle } from './reset-text-style.js';
 import { Baseline, Highlighter, RemoveFormatting } from './icons.tsx';
 import type { DesignElement, GridElement, LeafElement } from './model.js';
@@ -68,25 +69,27 @@ const RTE_SIZES = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48];
  */
 function pasteCleanHtml(box: HTMLElement, html: string): void {
   const sel = window.getSelection();
-  const all = box.textContent?.trim() ?? '';
-  if (!sel || sel.rangeCount === 0 || !all || sel.toString().trim() === all) {
-    box.innerHTML = html;
-    placeCaret(box, null);
-    return;
+  let range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+  if (range && !box.contains(range.commonAncestorContainer)) range = null;
+  if (!range) {
+    if (box.textContent?.trim()) return;
+    range = document.createRange();
+    range.selectNodeContents(box);
   }
-  const range = sel.getRangeAt(0);
-  if (!box.contains(range.commonAncestorContainer)) return;
-  range.deleteContents();
-  const frag = range.createContextualFragment(html);
-  const last = frag.lastChild;
-  range.insertNode(frag);
-  placeCaret(box, last);
+  placeCaret(box, insertPasted(box, range, html));
 }
 
 function placeCaret(box: HTMLElement, after: ChildNode | null): void {
   const sel = window.getSelection();
   const r = document.createRange();
-  if (after) r.setStartAfter(after);
+  // After a pasted paragraph or list, stay INSIDE its last line: beside it, the next
+  // words typed would land between the blocks.
+  let block = after && /^(P|UL|OL)$/.test(after.nodeName) ? (after as Element) : null;
+  while (block && /^(UL|OL)$/.test(block.nodeName) && block.lastElementChild) block = block.lastElementChild;
+  if (block) {
+    r.selectNodeContents(block);
+    r.collapse(false);
+  } else if (after) r.setStartAfter(after);
   else {
     r.selectNodeContents(box);
     r.collapse(false);
@@ -117,6 +120,11 @@ function TextEl({ element }: { element: LeafElement & { type: 'text' } }): JSX.E
   if (element.props.lineHeight) s.lineHeight = String(element.props.lineHeight);
   const fs = fontSizeCss(element.props.fontSize, settings.value);
   if (fs) s.fontSize = fs;
+
+  // Set on the element, not in JSX: typing changes the edges without a render.
+  useLayoutEffect(() => {
+    if (ref.current) markEdgeParagraphs(ref.current);
+  });
 
   const save = (): void => {
     const html = ref.current?.innerHTML ?? '';
@@ -389,6 +397,7 @@ function TextEl({ element }: { element: LeafElement & { type: 'text' } }): JSX.E
         contentEditable
         style={s}
         onFocus={position}
+        onInput={(e) => markEdgeParagraphs(e.currentTarget as HTMLDivElement)}
         onPaste={(e: ClipboardEvent) => {
           // Pasted rich text carries its source's layout (margins, padding,
           // line-height) — keep the words and basic formatting only.
@@ -396,6 +405,7 @@ function TextEl({ element }: { element: LeafElement & { type: 'text' } }): JSX.E
           if (!html) return; // plain text pastes as plain text
           e.preventDefault();
           pasteCleanHtml(e.currentTarget as HTMLDivElement, cleanPastedHtml(html, document));
+          markEdgeParagraphs(e.currentTarget as HTMLDivElement);
         }}
         onBlur={(e) => {
           if (linkDialogActive.current) return; // blurring INTO the link dialog
