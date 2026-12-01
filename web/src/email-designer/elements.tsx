@@ -456,6 +456,7 @@ function ButtonEl({ element }: { element: LeafElement & { type: 'button' } }): J
     borderRadius: `${p.borderRadius ?? 3}px`,
     textDecoration: 'none',
     fontWeight: '400',
+    lineHeight: '1.2', // mj-button's own; the template's line height is for text
   };
   const fs = fontSizeCss(p.fontSize, settings.value);
   if (fs) btn.fontSize = fs;

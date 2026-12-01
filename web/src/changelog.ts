@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.1',
+    date: '2026-12-01',
+    changes: [
+      'Emails with no line height set now arrive with the same line spacing the designer shows, instead of tighter lines.',
+    ],
+  },
+  {
     version: '1.0.0',
     date: '2026-12-01',
     changes: [
