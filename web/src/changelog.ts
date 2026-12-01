@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.168.1',
+    date: '2026-12-01',
+    changes: [
+      'AI access tokens created by a company owner or a system admin now work. They used to be refused as "invalid or revoked". Existing tokens start working without being recreated.',
+    ],
+  },
+  {
     version: '0.168.0',
     date: '2026-11-25',
     changes: [

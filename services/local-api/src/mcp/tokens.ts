@@ -1,11 +1,12 @@
 // MCP access tokens — minting, resolution, and the owner-gated CRUD handlers.
 // A token is stored as a sha256 hash only (shown once). It acts as a MARKETER on
-// behalf of the user who created it, and only while that user is still an owner
-// or marketer of the workspace — removing the person disables their tokens.
+// behalf of the user who created it, and only while that user can still open the
+// workspace (owner, granted marketer, or system admin) — removing the person disables their tokens.
 import { createHash, randomBytes } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { WorkspaceContext } from '@cdp/shared';
 import type { Handler, HandlerResponse } from '../handlers.js';
+import { makePgLookups } from '../lookups.js';
 
 export const MCP_TOKEN_PREFIX = 'mcp_';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,7 +31,7 @@ export interface McpPrincipal {
 
 /**
  * Resolve a raw bearer to its principal, or null (unknown, revoked, or its creator
- * is no longer an owner/marketer of the workspace, or the workspace is not active).
+ * can no longer open the workspace, or the workspace is not active).
  * The workspace comes from the TOKEN ROW, never the request (inv.2). The context is
  * always role 'marketer' — enough to draft, never to manage users, domains or keys.
  */
@@ -38,17 +39,21 @@ export async function resolveMcpToken(pool: Pool, raw: string | null): Promise<M
   const token = typeof raw === 'string' ? raw.trim() : '';
   if (!token.startsWith(MCP_TOKEN_PREFIX)) return null;
   const { rows } = await pool.query<{ id: string; name: string; workspace_id: string; created_by: string; company_id: string | null }>(
-    `UPDATE mcp_tokens t SET last_used_at = now()
-       FROM workspace_users wu, workspaces w
-      WHERE t.token_hash = $1 AND t.revoked_at IS NULL
-        AND wu.workspace_id = t.workspace_id AND wu.user_id = t.created_by
-        AND wu.role IN ('owner', 'marketer')
-        AND w.id = t.workspace_id AND w.status = 'active'
-      RETURNING t.id, t.name, t.workspace_id, t.created_by, w.company_id`,
+    `SELECT t.id, t.name, t.workspace_id, t.created_by, w.company_id
+       FROM mcp_tokens t JOIN workspaces w ON w.id = t.workspace_id
+      WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND w.status = 'active'`,
     [hashMcpToken(token)],
   );
   const r = rows[0];
   if (!r) return null;
+  // The SAME access rule as signing in: company owners hold no workspace_users row.
+  const lookups = makePgLookups(pool);
+  const [memberships, isAdmin] = await Promise.all([
+    lookups.loadMemberships(r.created_by),
+    lookups.loadIsPlatformAdmin(r.created_by),
+  ]);
+  if (!isAdmin && !memberships.some((m) => m.workspaceId === r.workspace_id)) return null;
+  await pool.query('UPDATE mcp_tokens SET last_used_at = now() WHERE workspace_id = $1 AND id = $2', [r.workspace_id, r.id]);
   return {
     tokenId: r.id,
     tokenName: r.name,
