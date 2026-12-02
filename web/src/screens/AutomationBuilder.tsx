@@ -57,7 +57,7 @@ import {
 import { NodeEditorBody, nodeEditorTestId, nodeEditorTitle } from '../automations/editors/NodeEditor.js';
 import { ExitRulesEditor } from '../automations/ExitRulesEditor.js';
 import type { ExitRuleDsl } from '../automations/exit-rules.js';
-import { UNTITLED_AUTOMATION_NAME } from '@cdp/shared';
+import { canonicalDefinitionJson, UNTITLED_AUTOMATION_NAME } from '@cdp/shared';
 
 /** Enrollment-status buckets surfaced per automation on the list. */
 interface EnrollmentCounts {
@@ -496,6 +496,9 @@ export function AutomationDetail({ id }: { id?: string }) {
   const [enrollOpen, setEnrollOpen] = useState(false);
   /** The model the last persist reloaded (when the server repointed an email step), else null. */
   const reloadedModel = useRef<CanvasModel | null>(null);
+  // What the server last held for this automation's working copy (draft ?? live), so
+  // merely OPENING a step to look at it doesn't write a draft.
+  const savedSnapshot = useRef<string | null>(null);
   const [liveTriggerSegmentId, setLiveTriggerSegmentId] = useState<string | null>(null);
   const [liveTriggerOn, setLiveTriggerOn] = useState<'enter' | 'exit'>('enter');
   const [versions, setVersions] = useState<AutomationVersion[] | null>(null);
@@ -534,6 +537,8 @@ export function AutomationDetail({ id }: { id?: string }) {
         status: string;
         definition: AutomationDefinition;
         liveDefinition: AutomationDefinition;
+        liveTriggerSegmentId: string | null;
+        liveTriggerOn: 'enter' | 'exit';
         hasDraft: boolean;
         trigger_segment_id: string | null;
         trigger_on: 'enter' | 'exit' | null;
@@ -546,6 +551,11 @@ export function AutomationDetail({ id }: { id?: string }) {
     setDescription(res.automation.description ?? '');
     savedDescription.current = res.automation.description ?? '';
     setStatus(res.automation.status);
+    savedSnapshot.current = snapshotOf(
+      res.automation.definition,
+      res.automation.trigger_segment_id ?? null,
+      res.automation.trigger_on === 'exit' ? 'exit' : 'enter',
+    );
     const loaded = parseDefinition(res.automation.definition);
     setModel(loaded);
     setExitRules(readDefExitRules(res.automation.definition));
@@ -553,11 +563,9 @@ export function AutomationDetail({ id }: { id?: string }) {
     const to = res.automation.trigger_on === 'exit' ? 'exit' : 'enter';
     setTriggerOn(to);
     setLiveDefinition(res.automation.liveDefinition);
-    // The server resolves trigger_segment_id to the DRAFT trigger when a draft
-    // exists; the LIVE trigger equals it only when there's no unsaved draft. We use
-    // the live trigger as the diff baseline — when no draft, draft == live.
-    setLiveTriggerSegmentId(res.automation.hasDraft ? null : (res.automation.trigger_segment_id ?? null));
-    setLiveTriggerOn(res.automation.hasDraft ? 'enter' : to);
+    // The badge's baseline is the PUBLISHED trigger, sent separately by the server.
+    setLiveTriggerSegmentId(res.automation.liveTriggerSegmentId ?? null);
+    setLiveTriggerOn(res.automation.liveTriggerOn === 'exit' ? 'exit' : 'enter');
     setTimeZone(res.timezone || 'UTC');
     clearPublish();
     setError('');
@@ -746,6 +754,7 @@ export function AutomationDetail({ id }: { id?: string }) {
       });
       // The server gave a duplicated email step its own copy: reload so the model
       // carries the new id (a later save would otherwise point it back).
+      if (!r?.repointed) savedSnapshot.current = snapshotOf(definition, triggerSeg, to);
       reloadedModel.current = r?.repointed ? await openById(editingId) : null;
       return editingId;
     }
@@ -840,6 +849,18 @@ export function AutomationDetail({ id }: { id?: string }) {
   const openEditor = async (node: CanvasNode): Promise<void> => {
     clearPublish();
     selectNode(node.id); // highlight + remember (+ center) the node being edited
+    // Nothing changed since the last save: just open the step. Saving anyway wrote a
+    // draft on every look, which then read as "Changes not published yet". A step that
+    // shares its email with another still saves, so the server can split them.
+    const unchanged =
+      editingId !== null &&
+      savedSnapshot.current === snapshotOf(withExitRules(buildDefinition(model), exitRules), triggerSegmentId, triggerOn) &&
+      !sharesEmailCopy(model, node);
+    if (unchanged) {
+      reloadedModel.current = null;
+      setOpenNode(node);
+      return;
+    }
     try {
       await persist();
       await reloadList();
@@ -1402,6 +1423,18 @@ function AutomationJourneys({
 }
 
 /** The exit rules carried on a stored definition ([] when none). */
+/** The saved working copy, compared without noise (see sameAutomationDefinition). */
+function snapshotOf(def: AutomationDefinition, triggerSeg: string | null, on: 'enter' | 'exit'): string {
+  return `${canonicalDefinitionJson(def)}|${triggerSeg ?? ''}|${on}`;
+}
+
+/** Whether another step sends the same email copy as `node`. */
+function sharesEmailCopy(model: CanvasModel, node: CanvasNode): boolean {
+  const tid = (node.node as { template_id?: unknown }).template_id;
+  if (typeof tid !== 'string' || !tid) return false;
+  return model.nodes.some((n) => n.id !== node.id && (n.node as { template_id?: unknown }).template_id === tid);
+}
+
 function readDefExitRules(def: AutomationDefinition | null | undefined): ExitRuleDsl[] {
   const rules = (def as { exitRules?: unknown } | null | undefined)?.exitRules;
   return Array.isArray(rules) ? (rules as ExitRuleDsl[]) : [];

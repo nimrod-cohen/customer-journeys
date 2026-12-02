@@ -155,7 +155,7 @@ import {
   type IdentityResult,
 } from './identity.js';
 import { postmasterFromEnv, syncDomainWithPostmaster } from './postmaster.js';
-import { customerMerge, skippedSteps, UNTITLED_AUTOMATION_NAME, type TemplateJs } from '@cdp/shared';
+import { customerMerge, sameAutomationDefinition, skippedSteps, UNTITLED_AUTOMATION_NAME, type TemplateJs } from '@cdp/shared';
 import { makeTemplateJs, customerJsObject } from '@cdp/shared/js-sandbox';
 import {
   parseTransactionalRequest,
@@ -4546,6 +4546,26 @@ export const sendBroadcast: Handler = async (ctx, pool, req, deps) => {
 // automations (manage_content)
 // ---------------------------------------------------------------------------
 
+interface DraftColumns {
+  definition: unknown;
+  draft_definition: unknown;
+  trigger_segment_id: string | null;
+  draft_trigger_segment_id: string | null;
+  trigger_on: string | null;
+  draft_trigger_on: string | null;
+}
+
+/** An automation has unpublished changes only when its draft differs MEANINGFULLY from
+ *  live (graph or trigger) — one rule for the list and the builder. */
+function draftDiffersFromLive(r: DraftColumns): boolean {
+  if (r.draft_definition === null) return false;
+  return (
+    !sameAutomationDefinition(r.draft_definition, r.definition) ||
+    (r.draft_trigger_segment_id ?? null) !== (r.trigger_segment_id ?? null) ||
+    (r.draft_trigger_on ?? r.trigger_on ?? 'enter') !== (r.trigger_on ?? 'enter')
+  );
+}
+
 export const listAutomations: Handler = async (ctx, pool, req) => {
   // Opt-in numbered paging + server-side name search (the LIST screen passes ?limit&page&q).
   // `published` (active_version_id IS NOT NULL) lets the UI choose Delete (a never-published
@@ -4569,11 +4589,10 @@ export const listAutomations: Handler = async (ctx, pool, req) => {
     status: string;
     published: boolean;
     trigger_kind: string;
-    hasDraft: boolean;
-  }>(
+  } & DraftColumns>(
     `SELECT id, name, description, status, (active_version_id IS NOT NULL) AS published,
             COALESCE(definition->'nodes'->(definition->>'startNode')->>'kind', 'manual') AS trigger_kind,
-            (draft_definition IS NOT NULL AND draft_definition::text IS DISTINCT FROM definition::text) AS "hasDraft"
+            definition, draft_definition, trigger_segment_id, draft_trigger_segment_id, trigger_on, draft_trigger_on
        FROM automations WHERE ${where} ORDER BY created_at DESC${pc.text}`,
     [...params, ...pc.values],
   );
@@ -4595,7 +4614,13 @@ export const listAutomations: Handler = async (ctx, pool, req) => {
   );
   const byAutomation = automationCountsShape(countRows);
   const zero = { active: 0, completed: 0, exited: 0, failed: 0 };
-  const automations = rows.map((c) => ({ ...c, counts: byAutomation[c.id] ?? zero }));
+  const automations = rows.map(
+    ({ definition, draft_definition, trigger_segment_id, draft_trigger_segment_id, trigger_on, draft_trigger_on, ...c }) => ({
+      ...c,
+      hasDraft: draftDiffersFromLive({ definition, draft_definition, trigger_segment_id, draft_trigger_segment_id, trigger_on, draft_trigger_on }),
+      counts: byAutomation[c.id] ?? zero,
+    }),
+  );
   return ok({ automations, ...pageMeta(p, total) });
 };
 
@@ -4724,9 +4749,7 @@ export const getAutomation: Handler = async (ctx, pool, req) => {
   // unsaved draft the draft IS the live definition. hasDraft is true only when a
   // draft exists AND differs from live (a no-op draft surfaces as "no draft").
   const r = rows[0]!;
-  const hasDraft =
-    r.draft_definition !== null &&
-    JSON.stringify(r.draft_definition) !== JSON.stringify(r.definition);
+  const hasDraft = draftDiffersFromLive(r);
   const definition = r.draft_definition ?? r.definition;
   const triggerSegmentId = r.draft_definition !== null ? r.draft_trigger_segment_id : r.trigger_segment_id;
   // The trigger DIRECTION (enter|exit) is draft-aware too — the draft override wins
@@ -4744,6 +4767,8 @@ export const getAutomation: Handler = async (ctx, pool, req) => {
     status: r.status,
     definition, // the draft to EDIT (draft ?? live)
     liveDefinition: r.definition, // the active definition the runner reads
+    liveTriggerSegmentId: r.trigger_segment_id, // the badge's baseline
+    liveTriggerOn: r.trigger_on === 'exit' ? 'exit' : 'enter',
     hasDraft,
     activeVersion,
     trigger_segment_id: triggerSegmentId, // draft trigger ?? live trigger

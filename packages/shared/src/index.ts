@@ -22,6 +22,7 @@ export * from './email-readiness.js';
 
 // Paused automation steps: what they skip and where people carry on.
 export * from './paused-steps.js';
+export * from './automation-compare.js';
 
 /**
  * The placeholder name a new automation gets when none was typed. Publishing
