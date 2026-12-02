@@ -197,6 +197,18 @@ describeMaybe('automation versioning + publish-scope (real Postgres)', () => {
     expect(c.hasDraft).toBe(false);
   });
 
+  it('a draft that only differs from live by noise (empty exit rules) is not "unpublished changes"', async () => {
+    const camp = await makeAutomation(WS, { ...linearDef('live'), exitRules: [] });
+    await call(world.env, 'PUT', `/automations/${camp}/draft`, { token: tok(), body: { definition: linearDef('live') } });
+    const got = await call(world.env, 'GET', `/automations/${camp}`, { token: tok() });
+    const c = (got.body as { automation: Record<string, unknown> }).automation;
+    expect(c.hasDraft).toBe(false);
+    expect(c.liveTriggerSegmentId).toBeNull();
+    const list = await call(world.env, 'GET', '/automations', { token: tok() });
+    const row = (list.body as { automations: Array<{ id: string; hasDraft: boolean }> }).automations.find((a) => a.id === camp);
+    expect(row?.hasDraft).toBe(false);
+  });
+
   it('trigger_on (enter|exit) is draft-aware: /draft stages it, GET returns it, publish promotes it', async () => {
     const camp = await makeAutomation(WS, segmentEntryDef); // live trigger_on defaults to 'enter'
     // Stage "fire on LEAVING the segment" into the draft.

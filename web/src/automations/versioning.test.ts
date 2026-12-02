@@ -71,3 +71,10 @@ describe('stableStringify', () => {
     expect(stableStringify({ b: 1, a: { d: 2, c: 3 } })).toBe('{"a":{"c":3,"d":2},"b":1}');
   });
 });
+
+describe('draftDiffersFrom — no phantom changes', () => {
+  it('an untouched automation whose live copy stores an empty exit-rule list is not dirty', () => {
+    const liveWithEmpty = { ...segmentEntry, exitRules: [] } as unknown as AutomationDefinition;
+    expect(draftDiffersFrom(segmentEntry, liveWithEmpty, 'seg-1', 'seg-1')).toBe(false);
+  });
+});

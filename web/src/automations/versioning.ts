@@ -7,6 +7,7 @@
 //     definition? (drives the "unsaved draft" indicator). Compares the SERIALIZED
 //     DSL so node-order / key-order noise never trips a false "dirty".
 // Everything here is pure and unit-tested first; the screen wires these to state.
+import { sameAutomationDefinition } from '@cdp/shared';
 import type { AutomationDefinition } from './model.js';
 
 /** A automation's publish scope — forward (new entrants only) or backfill (also
@@ -45,7 +46,7 @@ export function draftDiffersFrom(
   if ((localTriggerSegmentId ?? null) !== (liveTriggerSegmentId ?? null)) return true;
   // The trigger DIRECTION (enter|exit) is part of the draft — a change marks it dirty.
   if (localTriggerOn !== undefined && (localTriggerOn ?? 'enter') !== (liveTriggerOn ?? 'enter')) return true;
-  return stableStringify(localDefinition) !== stableStringify(liveDefinition);
+  return !sameAutomationDefinition(localDefinition, liveDefinition);
 }
 
 /** Deterministic JSON: object keys sorted recursively so key-order never matters. */

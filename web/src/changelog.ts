@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.2',
+    date: '2026-12-02',
+    changes: [
+      'Opening an automation or one of its steps without editing it no longer shows "Changes not published yet".',
+    ],
+  },
+  {
     version: '1.0.1',
     date: '2026-12-01',
     changes: [
