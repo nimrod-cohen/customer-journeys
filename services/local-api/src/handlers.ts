@@ -5738,6 +5738,22 @@ export const revertAutomation: Handler = async (ctx, pool, req) => {
   return ok({ definition: v.rows[0].definition, trigger_segment_id: v.rows[0].trigger_segment_id });
 };
 
+/** PATCH /automations/:id/versions/:versionId — rename a published version (fix a wrong
+ *  name). Only the NAME changes: versions stay append-only snapshots. */
+export const renameAutomationVersion: Handler = async (ctx, pool, req) => {
+  const b = asObject(req.body);
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  if (!name) return ok({ error: 'name required' }, 400);
+  const upd = scopedQuery(
+    ctx.workspaceId,
+    'UPDATE automation_versions SET name = $1 WHERE id = $2 AND automation_id = $3',
+    [name, req.params.versionId!, req.params.id!],
+  );
+  const { rowCount } = await pool.query(upd.text, upd.values);
+  if (!rowCount) return ok({ error: 'not found' }, 404); // foreign automation/version (inv.2)
+  return ok({ name });
+};
+
 /**
  * POST /automations/:id/enroll — MANUAL/API enrollment (§9B). Enrolls EITHER a
  * single profile (`profile_id`) OR a point-in-time SEGMENT SNAPSHOT (`segment_id`)
@@ -8982,6 +8998,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'GET /automations/:id/enrollments': listAutomationEnrollments,
   'POST /automations/:id/enrollments/:profileId/remove': removeFromAutomation,
   'DELETE /automations/:id/draft': discardAutomationDraft,
+  'PATCH /automations/:id/versions/:versionId': renameAutomationVersion,
   'POST /automations': createAutomation,
   'DELETE /automations/:id': deleteAutomation,
   'PUT /automations/:id': updateAutomation,

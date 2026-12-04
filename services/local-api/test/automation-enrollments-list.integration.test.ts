@@ -213,4 +213,25 @@ describeMaybe('GET /automations/:id/enrollments + list hasDraft (real Postgres)'
     const list = (res.body as { enrollments: Array<{ email: string }> }).enrollments;
     expect(list.map((e) => e.email)).toEqual(['n1@a.test']);
   });
+
+  it('PATCH a version renames it; blank → 400, foreign → 404', async () => {
+    const camp = await makeAutomation(WS);
+    const v = await world.pool.query<{ id: string }>(
+      `INSERT INTO automation_versions (workspace_id, automation_id, version, name, definition)
+       VALUES ($1,$2,1,'wrong name',$3::jsonb) RETURNING id`,
+      [WS, camp, JSON.stringify(DEF)],
+    );
+    const vid = v.rows[0]!.id;
+    const res = await call(world.env, 'PATCH', `/automations/${camp}/versions/${vid}`, { token: tok(), body: { name: '  Right name ' } });
+    expect(res.status).toBe(200);
+    const r = await world.pool.query('SELECT name FROM automation_versions WHERE id = $1', [vid]);
+    expect(r.rows[0].name).toBe('Right name');
+    const blank = await call(world.env, 'PATCH', `/automations/${camp}/versions/${vid}`, { token: tok(), body: { name: ' ' } });
+    expect(blank.status).toBe(400);
+    const foreign = await call(world.env, 'PATCH', `/automations/${camp}/versions/${vid}`, {
+      token: tokenFor(USER_B, WS_B),
+      body: { name: 'hijack' },
+    });
+    expect(foreign.status).toBe(404);
+  });
 });
