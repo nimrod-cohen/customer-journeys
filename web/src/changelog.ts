@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.3.2',
+    date: '2026-12-05',
+    changes: [
+      'Unpublished automation changes now show as a clear banner with a "Publish now" button, so a saved step change can\'t quietly stay unpublished.',
+      'Rename a published version from the automation\'s History tab (⋮ → Rename) if you published it under the wrong name.',
+    ],
+  },
+  {
     version: '1.3.1',
     date: '2026-12-05',
     changes: [

@@ -23,7 +23,7 @@ import { Badge, Button, Card, Input, PageHeader, Pagination, EmptyState, toneFor
 import { usePagedList } from '../ui/usePagedList.js';
 import { formatDateTime } from '../ui/datetime.js';
 import type { ActionMenuItem } from '../ui/kit.js';
-import { askConfirm } from '../ui/dialog.js';
+import { askConfirm, askText } from '../ui/dialog.js';
 import { showToast } from '../ui/toast.js';
 import { AutomationCanvas, type Placement } from '../automations/AutomationCanvas.js';
 import {
@@ -1080,6 +1080,20 @@ export function AutomationDetail({ id }: { id?: string }) {
     return lines.length ? lines : ['Only small settings differ'];
   };
 
+  // Fix a published version's name (e.g. published under the wrong one).
+  const renameVersion = async (v: AutomationVersion): Promise<void> => {
+    if (!editingId) return;
+    const next = await askText({ title: `Rename v${v.version}`, label: 'Version name', initial: v.name, confirmLabel: 'Rename' });
+    if (next === null || !next.trim() || next.trim() === v.name) return;
+    try {
+      await api.patch(`/automations/${editingId}/versions/${v.id}`, { body: { name: next.trim() } });
+      await reloadVersions(editingId);
+      showToast('Version renamed', { tone: 'success' });
+    } catch (err) {
+      showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' });
+    }
+  };
+
   // Throw the draft away and go back to the published version.
   const discardDraft = async (): Promise<void> => {
     if (!editingId) return;
@@ -1247,22 +1261,42 @@ export function AutomationDetail({ id }: { id?: string }) {
         </div>
       ) : null}
 
-      {changesOpen && isDirty && status !== 'draft' && liveDefinition ? (
-        <Card class="mb-3 p-4" data-testid="draft-changes">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="min-w-0 text-sm text-stone-600">
-              <p class="font-medium text-ink-900">What differs from the published version</p>
-              <ul class="mt-1.5 list-disc space-y-0.5 pl-5" data-testid="draft-changes-list">
-                {draftChangeLines().map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-            </div>
-            <Button data-testid="discard-draft" variant="secondary" onClick={discardDraft}>
-              Discard changes
+      {/* Unpublished changes: a banner, not just a badge — the running automation keeps
+          following the PUBLISHED version until these are published, which is easy to miss. */}
+      {isDirty && status !== 'draft' && liveDefinition ? (
+        <div
+          data-testid="draft-changes"
+          role="status"
+          class="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <div class="flex flex-wrap items-center gap-3">
+            <p class="min-w-0 flex-1">
+              <span class="font-semibold">You have changes that aren’t live yet.</span>{' '}
+              People in this automation still follow the published version until you publish.
+            </p>
+            <button
+              type="button"
+              data-testid="draft-changes-toggle"
+              class="font-medium text-amber-900 underline underline-offset-2 hover:text-amber-700"
+              onClick={() => setChangesOpen((o) => !o)}
+            >
+              {changesOpen ? 'Hide changes' : 'See what changed'}
+            </button>
+            <Button data-testid="discard-draft" variant="secondary" size="sm" onClick={discardDraft}>
+              Discard
+            </Button>
+            <Button data-testid="publish-now" size="sm" onClick={openPublish}>
+              Publish now
             </Button>
           </div>
-        </Card>
+          {changesOpen ? (
+            <ul class="mt-2 list-disc space-y-0.5 pl-5" data-testid="draft-changes-list">
+              {draftChangeLines().map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       ) : null}
 
       {tab === 'builder' ? (
@@ -1332,7 +1366,7 @@ export function AutomationDetail({ id }: { id?: string }) {
       ) : tab === 'journeys' ? (
         <AutomationJourneys enrollments={enrollments} nodeLabel={nodeLabel} onRemove={removeFromJourney} />
       ) : (
-        <AutomationHistory versions={versions} onRevert={revert} />
+        <AutomationHistory versions={versions} onRevert={revert} onRename={renameVersion} />
       )}
 
       {/* The insert palette (a side drawer). Opens from a (+) edge control. */}
@@ -1485,9 +1519,11 @@ export function AutomationDetail({ id }: { id?: string }) {
 function AutomationHistory({
   versions,
   onRevert,
+  onRename,
 }: {
   versions: AutomationVersion[] | null;
   onRevert: (v: AutomationVersion) => Promise<void>;
+  onRename: (v: AutomationVersion) => Promise<void>;
 }): ReturnType<typeof Card> {
   return (
     <Card class="p-5" data-testid="automation-history">
@@ -1528,6 +1564,11 @@ function AutomationHistory({
                     Revert
                   </Button>
                 )}
+                <ActionMenu
+                  data-testid="version-actions"
+                  label="Version actions"
+                  items={[{ label: 'Rename', 'data-testid': 'version-rename', onSelect: () => onRename(v) }]}
+                />
               </span>
             </li>
           ))}
