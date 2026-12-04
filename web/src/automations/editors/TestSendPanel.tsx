@@ -9,7 +9,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, sessionStore } from '../../store/session.js';
 import { useStore } from '../../store/store.js';
-import { Button, Field, Input } from '../../ui/kit.js';
+import { ChipInput } from '../../ui/ChipInput.js';
+import { chipValues } from '../../ui/chips.js';
+import { Button, Field } from '../../ui/kit.js';
 import { showToast } from '../../ui/toast.js';
 import type { SendMedium } from '../node-config.js';
 
@@ -43,14 +45,9 @@ interface TestSendOne {
 /** One recipient → that outcome; several → a count plus each outcome. */
 type TestSendResult = TestSendOne | { sent: number; requested: number; results: TestSendOne[]; simulated?: boolean };
 
-function recipientCount(to: string): number {
-  return new Set(
-    to
-      .split(',')
-      .map((x) => x.trim().toLowerCase())
-      .filter(Boolean),
-  ).size;
-}
+// Loose shape checks to flag a bubble red; the server does the real validation.
+const looksLikeEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+const looksLikePhone = (v: string) => /^\+?[\d\s\-().]{6,}$/.test(v);
 
 /** What made this customer a candidate, in a few words. */
 function triggerVerb(res: CandidatesResponse, c: Candidate): string {
@@ -84,11 +81,13 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
   const [list, setList] = useState<CandidatesResponse | null>(null);
   const [picked, setPicked] = useState<Candidate | null>(null);
   const isText = props.medium !== 'email';
-  const [to, setTo] = useState('');
+  const [chips, setChips] = useState<string[]>([]);
+  const [draft, setDraft] = useState('');
 
   // The recipient defaults to the signed-in user's own email; a text step needs a phone.
   useEffect(() => {
-    setTo(isText ? '' : session.email ?? '');
+    setChips(!isText && session.email ? [session.email] : []);
+    setDraft('');
   }, [isText, session.email]);
 
   // Re-read every time the panel opens: the trigger may have just been edited.
@@ -110,7 +109,8 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
 
   if (!props.automationId) return null;
 
-  const recipients = recipientCount(to);
+  const to = chipValues(chips, draft);
+  const recipients = to.length;
   const tooMany = recipients > MAX_RECIPIENTS;
 
   const send = async (): Promise<void> => {
@@ -125,7 +125,7 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
           body: {
             profile_id: picked.profile_id,
             ...(picked.event_id ? { event_id: picked.event_id } : {}),
-            ...(to.trim() ? { to: to.trim() } : {}),
+            ...(to.length ? { to: to.join(', ') } : {}),
           },
         },
       );
@@ -218,21 +218,25 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
         )}
       </Field>
       <Field label={isText ? 'Send to phone' : 'Send to'}>
-        <Input
+        <ChipInput
           data-testid="send-test-to"
-          type="text"
           inputMode={isText ? 'tel' : 'email'}
-          placeholder={isText ? '+972…, +972…' : 'you@example.com, colleague@example.com'}
-          value={to}
-          onInput={(e: Event) => setTo((e.target as HTMLInputElement).value)}
+          placeholder={isText ? '+972…' : 'you@example.com'}
+          chips={chips}
+          draft={draft}
+          invalid={(v) => !(isText ? looksLikePhone(v) : looksLikeEmail(v))}
+          onChange={(c, d) => {
+            setChips(c);
+            setDraft(d);
+          }}
         />
         <p class={`mt-1 text-xs ${tooMany ? 'text-red-600' : 'text-stone-500'}`} data-testid="send-test-to-hint">
           {tooMany
             ? `At most ${MAX_RECIPIENTS} recipients — remove ${recipients - MAX_RECIPIENTS}.`
-            : `Separate several with commas (up to ${MAX_RECIPIENTS}).`}
+            : `Type a comma after each one (up to ${MAX_RECIPIENTS}).`}
         </p>
       </Field>
-      <Button data-testid="send-test-submit" disabled={!picked || !to.trim() || tooMany} onClick={send}>
+      <Button data-testid="send-test-submit" disabled={!picked || !recipients || tooMany} onClick={send}>
         Send test
       </Button>
     </div>

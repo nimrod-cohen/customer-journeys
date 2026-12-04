@@ -21,7 +21,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: '1.1.0',
     date: '2026-12-04',
     changes: [
-      'Send test on an automation email, SMS or WhatsApp step can now go to several people at once — separate up to 10 addresses or phone numbers with commas.',
+      'Send test on an automation email, SMS or WhatsApp step can now go to several people at once — type a comma after each address or phone number (up to 10) and it becomes its own bubble.',
     ],
   },
   {
