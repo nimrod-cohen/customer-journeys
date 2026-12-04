@@ -203,4 +203,14 @@ describeMaybe('GET /automations/:id/enrollments + list hasDraft (real Postgres)'
     const foreign = await call(world.env, 'DELETE', `/automations/${campB}/draft`, { token: tok() });
     expect(foreign.status).toBe(404);
   });
+
+  it('?node= lists only the people still on that step', async () => {
+    const camp = await makeAutomation(WS);
+    await enroll(WS, camp, 'n1@a.test', 'active', 'w');
+    await enroll(WS, camp, 'n2@a.test', 'active', 'start');
+    await enroll(WS, camp, 'n3@a.test', 'exited', 'w');
+    const res = await call(world.env, 'GET', `/automations/${camp}/enrollments`, { token: tok(), query: { node: 'w' } });
+    const list = (res.body as { enrollments: Array<{ email: string }> }).enrollments;
+    expect(list.map((e) => e.email)).toEqual(['n1@a.test']);
+  });
 });

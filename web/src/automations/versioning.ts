@@ -71,6 +71,8 @@ export interface DraftChanges {
   readonly added: string[];
   readonly removed: string[];
   readonly changed: string[];
+  /** For each changed step, the settings that differ (e.g. `text_body`). */
+  readonly fields: Record<string, string[]>;
   readonly exitRules: boolean;
   readonly trigger: boolean;
 }
@@ -90,7 +92,14 @@ export function draftChanges(
   const added = Object.keys(a).filter((id) => !(id in b));
   const removed = Object.keys(b).filter((id) => !(id in a));
   const changed = Object.keys(a).filter((id) => id in b && !sameAutomationDefinition(a[id], b[id]));
+  const fields: Record<string, string[]> = {};
+  for (const id of changed) {
+    const x = a[id] as Record<string, unknown>;
+    const y = b[id] as Record<string, unknown>;
+    const keys = [...new Set([...Object.keys(x), ...Object.keys(y)])].sort();
+    fields[id] = keys.filter((k) => !sameAutomationDefinition({ v: x[k] }, { v: y[k] }));
+  }
   const rulesOf = (d: AutomationDefinition): unknown => (d as { exitRules?: unknown }).exitRules ?? [];
   const exitRules = !sameAutomationDefinition({ r: rulesOf(local) }, { r: rulesOf(live) });
-  return { added, removed, changed, exitRules, trigger: triggerChanged || local.startNode !== live.startNode };
+  return { added, removed, changed, fields, exitRules, trigger: triggerChanged || local.startNode !== live.startNode };
 }

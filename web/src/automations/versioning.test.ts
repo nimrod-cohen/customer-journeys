@@ -95,7 +95,7 @@ describe('draftChanges', () => {
       startNode: 't',
       exitRules: [],
     } as unknown as AutomationDefinition;
-    expect(draftChanges(same, live)).toEqual({ added: [], removed: [], changed: [], exitRules: false, trigger: false });
+    expect(draftChanges(same, live)).toEqual({ added: [], removed: [], changed: [], fields: {}, exitRules: false, trigger: false });
   });
 
   it('names changed, added and removed steps', () => {
@@ -110,6 +110,7 @@ describe('draftChanges', () => {
     } as unknown as AutomationDefinition;
     const c = draftChanges(draft, live);
     expect(c.changed).toEqual(['w']);
+    expect(c.fields).toEqual({ w: ['delay', 'next'] });
     expect(c.added).toEqual(['x2']);
     expect(c.removed).toEqual(['x']);
     expect(c.exitRules).toBe(true);

@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.3.0',
+    date: '2026-12-05',
+    changes: [
+      'Click the "waiting" count on an automation step to see who is on that step, open their profile, or remove them from the automation.',
+      'Opening and saving an SMS or WhatsApp step no longer counts as an unpublished change when only spaces or line breaks at the start or end of the text differ. The "what differs" list now also names the setting that changed.',
+    ],
+  },
+  {
     version: '1.2.0',
     date: '2026-12-05',
     changes: [

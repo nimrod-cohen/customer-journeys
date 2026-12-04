@@ -506,6 +506,9 @@ export function AutomationDetail({ id }: { id?: string }) {
   const [enrollments, setEnrollments] = useState<AutomationEnrollment[] | null>(null);
   // How many people are still in the journey, and on which step (for the canvas cards).
   const [changesOpen, setChangesOpen] = useState(false);
+  // The step whose people are listed in the side drawer (click a step's count), + its list.
+  const [peopleNode, setPeopleNode] = useState<CanvasNode | null>(null);
+  const [stepPeople, setStepPeople] = useState<AutomationEnrollment[] | null>(null);
   const [activeCounts, setActiveCounts] = useState<{ active: number; byNode: Record<string, number> } | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
 
@@ -607,6 +610,22 @@ export function AutomationDetail({ id }: { id?: string }) {
     setActiveCounts({ active: r.active ?? 0, byNode: r.activeByNode ?? {} });
   };
 
+  // Everyone still on one step (the canvas count's drawer).
+  const loadStepPeople = async (cid: string, nodeId: string): Promise<void> => {
+    const r = await api.get<{ enrollments: AutomationEnrollment[] }>(
+      `/automations/${cid}/enrollments?node=${encodeURIComponent(nodeId)}`,
+    );
+    setStepPeople(r.enrollments);
+  };
+  const showStepPeople = (node: CanvasNode): void => {
+    if (!editingId) return;
+    setPeopleNode(node);
+    setStepPeople(null);
+    void loadStepPeople(editingId, node.id).catch((err) =>
+      showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' }),
+    );
+  };
+
   // Take one person out of the journey (they are exited and their pending sends cancelled).
   const removeFromJourney = async (e: AutomationEnrollment): Promise<void> => {
     if (!editingId) return;
@@ -625,6 +644,7 @@ export function AutomationDetail({ id }: { id?: string }) {
       showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' });
     }
     await reloadEnrollments(editingId);
+    if (peopleNode) await loadStepPeople(editingId, peopleNode.id);
   };
 
   // Insert a node — either on the chosen edge, or AFTER a condition's branch (the
@@ -1042,7 +1062,7 @@ export function AutomationDetail({ id }: { id?: string }) {
       return n ? nodeSummary({ id, node: n }) : id;
     };
     const lines = [
-      ...c.changed.map((id) => `Changed: ${nodeLabel(id)}`),
+      ...c.changed.map((id) => `Changed: ${nodeLabel(id)} (${(c.fields[id] ?? []).map(fieldLabel).join(', ')})`),
       ...c.added.map((id) => `Added: ${nodeLabel(id)}`),
       ...c.removed.map((id) => `Removed: ${liveLabel(id)}`),
       ...(c.exitRules ? ['Exit rules changed'] : []),
@@ -1285,6 +1305,7 @@ export function AutomationDetail({ id }: { id?: string }) {
             centerTick={centerTick}
             channels={channels}
             activeByNode={activeCounts?.byNode ?? null}
+            onShowStepPeople={showStepPeople}
           />
 
         </div>
@@ -1306,6 +1327,46 @@ export function AutomationDetail({ id }: { id?: string }) {
       )}
 
       {/* The insert palette (a side drawer). Opens from a (+) edge control. */}
+      <Drawer
+        open={peopleNode !== null}
+        onClose={() => setPeopleNode(null)}
+        title={peopleNode ? `On this step: ${nodeSummary(peopleNode)}` : 'On this step'}
+        subtitle="People in the journey who are on this step right now."
+        testId="step-people-drawer"
+      >
+        {stepPeople === null ? (
+          <p class="text-sm text-stone-500">Loading…</p>
+        ) : stepPeople.length === 0 ? (
+          <EmptyState>Nobody is on this step right now.</EmptyState>
+        ) : (
+          <ul class="space-y-2">
+            {stepPeople.map((e) => (
+              <li
+                key={e.profile_id}
+                data-testid="step-person"
+                class="flex items-center gap-3 rounded-xl border border-stone-200 bg-surface px-3 py-2"
+              >
+                <span class="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    data-testid="step-person-link"
+                    class="block max-w-full truncate text-left text-sm font-medium text-brand-600 hover:text-brand-700 hover:underline"
+                    title={e.email ?? e.phone ?? e.profile_id}
+                    onClick={() => navigate(`/profiles/${e.profile_id}`)}
+                  >
+                    {e.email ?? e.phone ?? e.profile_id}
+                  </button>
+                  <span class="block text-xs text-stone-400">Joined {whenLabel(e.enrolled_at)}</span>
+                </span>
+                <Button data-testid="step-person-remove" variant="secondary" onClick={() => removeFromJourney(e)}>
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Drawer>
+
       <Drawer
         open={paletteEdge !== null || mergeConditionId !== null}
         onClose={() => {
@@ -1566,6 +1627,24 @@ function sharesEmailCopy(model: CanvasModel, node: CanvasNode): boolean {
   const tid = (node.node as { template_id?: unknown }).template_id;
   if (typeof tid !== 'string' || !tid) return false;
   return model.nodes.some((n) => n.id !== node.id && (n.node as { template_id?: unknown }).template_id === tid);
+}
+
+/** A plain name for a step setting in the "what differs" list. */
+function fieldLabel(key: string): string {
+  const names: Record<string, string> = {
+    text_body: 'message text',
+    template_id: 'email',
+    topic_id: 'topic',
+    medium: 'channel',
+    wa_template: 'WhatsApp template',
+    next: 'next step',
+    onTrue: 'yes branch',
+    onFalse: 'no branch',
+    delay: 'wait time',
+    paused: 'paused',
+    label: 'name',
+  };
+  return names[key] ?? key;
 }
 
 function readDefExitRules(def: AutomationDefinition | null | undefined): ExitRuleDsl[] {
