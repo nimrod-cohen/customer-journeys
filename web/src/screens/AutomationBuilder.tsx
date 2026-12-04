@@ -1062,7 +1062,16 @@ export function AutomationDetail({ id }: { id?: string }) {
       return n ? nodeSummary({ id, node: n }) : id;
     };
     const lines = [
-      ...c.changed.map((id) => `Changed: ${nodeLabel(id)} (${(c.fields[id] ?? []).map(fieldLabel).join(', ')})`),
+      ...c.changed.map((id) => {
+        // "paused" alone hides WHICH side is paused — say it, since the canvas shows only the draft.
+        const what = (c.fields[id] ?? []).map((k) => {
+          if (k !== 'paused') return fieldLabel(k);
+          return liveDefinition.nodes[id]?.paused === true
+            ? 'paused in the published version, active in this draft'
+            : 'active in the published version, paused in this draft';
+        });
+        return `Changed: ${nodeLabel(id)} (${what.join(', ')})`;
+      }),
       ...c.added.map((id) => `Added: ${nodeLabel(id)}`),
       ...c.removed.map((id) => `Removed: ${liveLabel(id)}`),
       ...(c.exitRules ? ['Exit rules changed'] : []),
