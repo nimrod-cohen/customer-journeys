@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.2.0',
+    date: '2026-12-05',
+    changes: [
+      'In an automation\'s Journeys tab, click a person to open their profile, and use ⋮ → "Remove from automation" to take someone out of a journey they are still in.',
+      'Published automations now show how many people are in them, and each step shows how many people are waiting on it.',
+      'Click "Changes not published yet" to see exactly which steps differ from the published version, and discard the changes if you didn\'t mean to make them.',
+    ],
+  },
+  {
     version: '1.1.0',
     date: '2026-12-04',
     changes: [

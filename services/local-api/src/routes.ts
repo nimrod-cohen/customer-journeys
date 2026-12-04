@@ -177,6 +177,8 @@ export const ROUTE_TABLE: Readonly<Record<RouteKey, Capability | null>> = {
   'GET /automations/:id': 'manage_content',
   'GET /automations/:id/versions': 'manage_content',
   'GET /automations/:id/enrollments': 'manage_content',
+  'POST /automations/:id/enrollments/:profileId/remove': 'manage_content',
+  'DELETE /automations/:id/draft': 'manage_content',
   'POST /automations': 'manage_content',
   'DELETE /automations/:id': 'manage_content',
   'PUT /automations/:id': 'manage_content',
