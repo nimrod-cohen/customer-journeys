@@ -300,6 +300,55 @@ describeMaybe('automation step test send (real Postgres)', () => {
     expect(ses.sends).toHaveLength(0);
   });
 
+  it('sends to several comma-separated addresses, each judged on its own', async () => {
+    // dead@agency.test is a hard bounce (set above) — skipped, the rest still go.
+    ses.sends = [];
+    const res = await testSend('mail', { profile_id: customer, to: 'qa@agency.test, dead@agency.test ,boss@agency.test,QA@agency.test' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      sent: 2,
+      requested: 3,
+      medium: 'email',
+      results: [
+        { to: 'qa@agency.test', sent: true },
+        { to: 'dead@agency.test', sent: false },
+        { to: 'boss@agency.test', sent: true },
+      ],
+    });
+    expect(ses.sends.map((x) => x.to)).toEqual(['qa@agency.test', 'boss@agency.test']);
+  });
+
+  it('one bad address refuses the whole test before anything is sent', async () => {
+    ses.sends = [];
+    const res = await testSend('mail', { profile_id: customer, to: 'qa@agency.test, not-an-email' });
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/not-an-email/);
+    expect(ses.sends).toHaveLength(0);
+  });
+
+  it('refuses more than 10 recipients', async () => {
+    ses.sends = [];
+    const to = Array.from({ length: 11 }, (_, i) => `qa${i}@agency.test`).join(',');
+    const res = await testSend('mail', { profile_id: customer, to });
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/at most 10/);
+    expect(ses.sends).toHaveLength(0);
+  });
+
+  it('sends an SMS test to several phones', async () => {
+    const res = await testSend('sms', { profile_id: customer, event_id: EVT, to: '054-9998887, +972549998886' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      sent: 2,
+      requested: 2,
+      medium: 'sms',
+      results: [
+        { to: '+972549998887', sent: true },
+        { to: '+972549998886', sent: true },
+      ],
+    });
+  });
+
   it('a text test to an opted-out phone is refused', async () => {
     await pool.query(
       "INSERT INTO channel_optouts (workspace_id, profile_id, medium_group) VALUES ($1,$2,'sms_whatsapp')",

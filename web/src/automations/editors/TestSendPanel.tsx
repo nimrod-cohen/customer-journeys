@@ -29,11 +29,27 @@ interface CandidatesResponse {
   candidates: Candidate[];
 }
 
-interface TestSendResult {
+/** The most recipients one test may go to (the server enforces the same). */
+const MAX_RECIPIENTS = 10;
+
+interface TestSendOne {
   sent: boolean;
   to: string;
   reason?: string;
+  error?: string;
   simulated?: boolean;
+}
+
+/** One recipient → that outcome; several → a count plus each outcome. */
+type TestSendResult = TestSendOne | { sent: number; requested: number; results: TestSendOne[]; simulated?: boolean };
+
+function recipientCount(to: string): number {
+  return new Set(
+    to
+      .split(',')
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean),
+  ).size;
 }
 
 /** What made this customer a candidate, in a few words. */
@@ -94,6 +110,9 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
 
   if (!props.automationId) return null;
 
+  const recipients = recipientCount(to);
+  const tooMany = recipients > MAX_RECIPIENTS;
+
   const send = async (): Promise<void> => {
     if (!picked) {
       showToast('Choose a customer to test with.', { tone: 'error' });
@@ -110,7 +129,19 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
           },
         },
       );
-      if (!res.sent) {
+      if ('results' in res) {
+        const failed = res.results.filter((r) => !r.sent);
+        const failedText = failed.map((r) => `${r.to} (${r.reason ?? r.error ?? 'refused'})`).join(', ');
+        if (res.sent === 0) {
+          showToast(`Test not sent: ${failedText}.`, { tone: 'error' });
+        } else if (res.simulated) {
+          showToast(`Test rendered for ${res.sent} of ${res.requested}, but no email provider is connected, so nothing was delivered.`, { tone: 'info' });
+        } else if (failed.length) {
+          showToast(`Test sent to ${res.sent} of ${res.requested}. Not sent: ${failedText}.`, { tone: 'info' });
+        } else {
+          showToast(`Test sent to ${res.sent} recipients.`, { tone: 'success' });
+        }
+      } else if (!res.sent) {
         showToast(`Test not sent: ${res.reason ?? 'refused'}.`, { tone: 'error' });
       } else if (res.simulated) {
         showToast(`Test rendered for ${res.to}, but no email provider is connected, so nothing was delivered.`, { tone: 'info' });
@@ -189,13 +220,19 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
       <Field label={isText ? 'Send to phone' : 'Send to'}>
         <Input
           data-testid="send-test-to"
-          type={isText ? 'tel' : 'email'}
-          placeholder={isText ? '+972…' : 'you@example.com'}
+          type="text"
+          inputMode={isText ? 'tel' : 'email'}
+          placeholder={isText ? '+972…, +972…' : 'you@example.com, colleague@example.com'}
           value={to}
           onInput={(e: Event) => setTo((e.target as HTMLInputElement).value)}
         />
+        <p class={`mt-1 text-xs ${tooMany ? 'text-red-600' : 'text-stone-500'}`} data-testid="send-test-to-hint">
+          {tooMany
+            ? `At most ${MAX_RECIPIENTS} recipients — remove ${recipients - MAX_RECIPIENTS}.`
+            : `Separate several with commas (up to ${MAX_RECIPIENTS}).`}
+        </p>
       </Field>
-      <Button data-testid="send-test-submit" disabled={!picked || !to.trim()} onClick={send}>
+      <Button data-testid="send-test-submit" disabled={!picked || !to.trim() || tooMany} onClick={send}>
         Send test
       </Button>
     </div>
