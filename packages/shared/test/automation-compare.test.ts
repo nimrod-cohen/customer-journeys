@@ -30,4 +30,12 @@ describe('sameAutomationDefinition', () => {
     expect(sameAutomationDefinition({ ...live, exitRules: [{ id: 'r' }] }, live)).toBe(false);
     expect(sameAutomationDefinition({ ...live, nodes: { ...live.nodes, s: { ...live.nodes.s, template_id: 'other' } } }, live)).toBe(false);
   });
+
+  it('ignores whitespace around a text body (the step editor trims it on save)', () => {
+    const a = { startNode: 't', nodes: { s: { type: 'action', kind: 'send', medium: 'sms', text_body: 'Hi\n' } } };
+    const b = { startNode: 't', nodes: { s: { type: 'action', kind: 'send', medium: 'sms', text_body: 'Hi' } } };
+    expect(sameAutomationDefinition(a, b)).toBe(true);
+    const c = { startNode: 't', nodes: { s: { type: 'action', kind: 'send', medium: 'sms', text_body: 'Hey' } } };
+    expect(sameAutomationDefinition(a, c)).toBe(false);
+  });
 });

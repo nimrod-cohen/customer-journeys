@@ -5850,9 +5850,11 @@ export const listAutomationEnrollments: Handler = async (ctx, pool, req) => {
      FROM automation_enrollments e
      JOIN profiles p ON p.id = e.profile_id AND p.workspace_id = e.workspace_id
      WHERE e.workspace_id = $1 AND e.automation_id = $2
+       AND ($3::text IS NULL OR (e.current_node = $3 AND e.status = 'active'))
      ORDER BY e.enrolled_at DESC
      LIMIT 200`,
-    [ctx.workspaceId, id],
+    // ?node=<step id> → only the people still on that step (the canvas count's list).
+    [ctx.workspaceId, id, typeof req.query.node === 'string' && req.query.node ? req.query.node : null],
   );
   // Counts over EVERYONE (not just the 200 listed): how many are still in the journey,
   // and on which step each of them is parked — the builder shows these on the cards.

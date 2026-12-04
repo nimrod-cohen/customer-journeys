@@ -14,6 +14,11 @@ function canonical(value: unknown, topLevel: boolean): unknown {
       const v = src[k];
       if (v === null || v === undefined) continue;
       if (k === 'paused' && v === false) continue;
+      // The step editor trims a text body on save; outer whitespace sends the same SMS.
+      if (k === 'text_body' && typeof v === 'string') {
+        out[k] = v.trim();
+        continue;
+      }
       if (topLevel && k === 'exitRules' && Array.isArray(v) && v.length === 0) continue;
       out[k] = canonical(v, false);
     }

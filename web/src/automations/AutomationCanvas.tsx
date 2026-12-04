@@ -94,6 +94,7 @@ export function AutomationCanvas({
   centerTick,
   channels,
   activeByNode,
+  onShowStepPeople,
 }: {
   model: CanvasModel;
   onInsert: (edge: CanvasEdge) => void;
@@ -126,6 +127,8 @@ export function AutomationCanvas({
   channels?: { email: boolean; sms: boolean; whatsapp: boolean } | null;
   /** How many people are on each step right now (node id → count), shown on the card. */
   activeByNode?: Readonly<Record<string, number>> | null;
+  /** Clicking a step's count lists the people on it. */
+  onShowStepPeople?: (node: CanvasNode) => void;
 }): JSX.Element {
   const layout = layoutDefinition(buildDefinition(model));
 
@@ -648,10 +651,23 @@ export function AutomationCanvas({
                     </span>
                   ) : null}
                   {activeByNode?.[cn.id] ? (
+                    // A span, not a button: it sits inside the card's open-step button.
                     <span
                       data-testid="node-active-count"
-                      title={`${activeByNode[cn.id]} ${activeByNode[cn.id] === 1 ? 'person is' : 'people are'} on this step now`}
-                      class="ml-1.5 inline-flex items-center rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800 ring-1 ring-inset ring-sky-200"
+                      role="button"
+                      tabIndex={0}
+                      title={`${activeByNode[cn.id]} ${activeByNode[cn.id] === 1 ? 'person is' : 'people are'} on this step now — click to see who`}
+                      onClick={(ev: Event) => {
+                        ev.stopPropagation();
+                        onShowStepPeople?.(cn);
+                      }}
+                      onKeyDown={(ev: KeyboardEvent) => {
+                        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        onShowStepPeople?.(cn);
+                      }}
+                      class="ml-1.5 inline-flex cursor-pointer items-center rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800 ring-1 ring-inset ring-sky-200 hover:bg-sky-100"
                     >
                       {activeByNode[cn.id]} {dt === 'wait' || dt === 'wait_until' || dt === 'hour_of_day_window' ? 'waiting' : 'here'}
                     </span>
