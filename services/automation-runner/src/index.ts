@@ -119,6 +119,9 @@ export {
   resolveExitDecision,
   ruleFiresOnSignal,
   MAX_RESTARTS,
+  buildExitEnrollment,
+  buildCancelPendingAutomationOutbox,
+  buildExitActivityInsert,
   type ExitSignal,
   type ApplyExitRulesResult,
 } from './exit-rules.js';

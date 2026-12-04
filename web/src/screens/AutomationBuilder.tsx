@@ -37,7 +37,7 @@ import {
   type CanvasNode,
   type PaletteType,
 } from '../automations/model.js';
-import { backfillAllowed, draftDiffersFrom, type PublishScope } from '../automations/versioning.js';
+import { backfillAllowed, draftChanges, draftDiffersFrom, type PublishScope } from '../automations/versioning.js';
 import { PublishVersionModal } from '../automations/PublishVersionModal.js';
 import { EnrollIntoAutomationDrawer } from '../automations/EnrollDrawer.js';
 import { nodeSummary } from '../automations/mutate.js';
@@ -101,6 +101,7 @@ interface AutomationVersion {
 interface AutomationEnrollment {
   profile_id: string;
   email: string | null;
+  phone?: string | null;
   status: string;
   current_node: string;
   enrolled_at: string;
@@ -503,6 +504,9 @@ export function AutomationDetail({ id }: { id?: string }) {
   const [liveTriggerOn, setLiveTriggerOn] = useState<'enter' | 'exit'>('enter');
   const [versions, setVersions] = useState<AutomationVersion[] | null>(null);
   const [enrollments, setEnrollments] = useState<AutomationEnrollment[] | null>(null);
+  // How many people are still in the journey, and on which step (for the canvas cards).
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [activeCounts, setActiveCounts] = useState<{ active: number; byNode: Record<string, number> } | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
 
   // (The list of automations is loaded only so save/reload can keep it fresh for the
@@ -551,6 +555,9 @@ export function AutomationDetail({ id }: { id?: string }) {
     setDescription(res.automation.description ?? '');
     savedDescription.current = res.automation.description ?? '';
     setStatus(res.automation.status);
+    // Published automations show live counts on the canvas; a never-published one has none.
+    if (res.automation.status === 'draft') setActiveCounts(null);
+    else void reloadEnrollments(res.automation.id).catch(() => setActiveCounts(null));
     savedSnapshot.current = snapshotOf(
       res.automation.definition,
       res.automation.trigger_segment_id ?? null,
@@ -591,8 +598,33 @@ export function AutomationDetail({ id }: { id?: string }) {
   // Refresh the Journeys tab — the profiles that have passed through this automation.
   // Workspace-scoped server-side (the automation id resolves inside the token's ws).
   const reloadEnrollments = async (cid: string): Promise<void> => {
-    const r = await api.get<{ enrollments: AutomationEnrollment[] }>(`/automations/${cid}/enrollments`);
+    const r = await api.get<{
+      enrollments: AutomationEnrollment[];
+      active?: number;
+      activeByNode?: Record<string, number>;
+    }>(`/automations/${cid}/enrollments`);
     setEnrollments(r.enrollments);
+    setActiveCounts({ active: r.active ?? 0, byNode: r.activeByNode ?? {} });
+  };
+
+  // Take one person out of the journey (they are exited and their pending sends cancelled).
+  const removeFromJourney = async (e: AutomationEnrollment): Promise<void> => {
+    if (!editingId) return;
+    const who = e.email ?? e.phone ?? e.profile_id;
+    const okd = await askConfirm({
+      title: 'Remove from automation?',
+      message: `${who} will leave this journey now and get none of its remaining messages. They won't re-enter it.`,
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (!okd) return;
+    try {
+      await api.post(`/automations/${editingId}/enrollments/${e.profile_id}/remove`, {});
+      showToast(`${who} was removed from the automation`, { tone: 'success' });
+    } catch (err) {
+      showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' });
+    }
+    await reloadEnrollments(editingId);
   };
 
   // Insert a node — either on the chosen edge, or AFTER a condition's branch (the
@@ -998,6 +1030,48 @@ export function AutomationDetail({ id }: { id?: string }) {
     return cn ? nodeSummary(cn) : '—';
   };
 
+  // The lines under "Changes not published yet": which steps differ from live, by name.
+  const draftChangeLines = (): string[] => {
+    if (!liveDefinition) return [];
+    const local = withExitRules(buildDefinition(model), exitRules);
+    const triggerChanged =
+      (triggerSegmentId ?? null) !== (liveTriggerSegmentId ?? null) || triggerOn !== liveTriggerOn;
+    const c = draftChanges(local, liveDefinition, triggerChanged);
+    const liveLabel = (id: string): string => {
+      const n = liveDefinition.nodes[id];
+      return n ? nodeSummary({ id, node: n }) : id;
+    };
+    const lines = [
+      ...c.changed.map((id) => `Changed: ${nodeLabel(id)}`),
+      ...c.added.map((id) => `Added: ${nodeLabel(id)}`),
+      ...c.removed.map((id) => `Removed: ${liveLabel(id)}`),
+      ...(c.exitRules ? ['Exit rules changed'] : []),
+      ...(c.trigger ? ['Trigger changed'] : []),
+    ];
+    return lines.length ? lines : ['Only small settings differ'];
+  };
+
+  // Throw the draft away and go back to the published version.
+  const discardDraft = async (): Promise<void> => {
+    if (!editingId) return;
+    const okd = await askConfirm({
+      title: 'Discard changes?',
+      message: 'The builder goes back to the published version. Draft changes are lost.',
+      confirmLabel: 'Discard',
+      danger: true,
+    });
+    if (!okd) return;
+    try {
+      await api.del(`/automations/${editingId}/draft`);
+      setChangesOpen(false);
+      await openById(editingId);
+      await reloadList();
+      showToast('Changes discarded', { tone: 'success' });
+    } catch (err) {
+      showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' });
+    }
+  };
+
   // Open the Save-version modal (clears any stale publish reason first).
   const openPublish = (): void => {
     clearPublish();
@@ -1117,8 +1191,24 @@ export function AutomationDetail({ id }: { id?: string }) {
             {isDirty ? (
               // Compared with the PUBLISHED version, not the saved draft: drafts save
               // fine, they just don't run until published.
-              <Badge data-testid="draft-indicator" tone="warn" title="Saved as a draft. It doesn't run until you publish.">
-                {status === 'draft' ? 'Not published yet' : 'Changes not published yet'}
+              status !== 'draft' ? (
+                <button
+                  type="button"
+                  data-testid="draft-indicator"
+                  onClick={() => setChangesOpen((o) => !o)}
+                  title="Saved as a draft. It doesn't run until you publish. Click to see what changed."
+                >
+                  <Badge tone="warn">Changes not published yet ▾</Badge>
+                </button>
+              ) : (
+                <Badge data-testid="draft-indicator" tone="warn" title="Saved as a draft. It doesn't run until you publish.">
+                  Not published yet
+                </Badge>
+              )
+            ) : null}
+            {activeCounts && status !== 'draft' ? (
+              <Badge data-testid="automation-active-count" tone="neutral" title="People in this journey right now">
+                {activeCounts.active} active
               </Badge>
             ) : null}
             <Badge data-testid="automation-status" tone={toneFor(status)}>
@@ -1126,6 +1216,24 @@ export function AutomationDetail({ id }: { id?: string }) {
             </Badge>
           </div>
         </div>
+      ) : null}
+
+      {changesOpen && isDirty && status !== 'draft' && liveDefinition ? (
+        <Card class="mb-3 p-4" data-testid="draft-changes">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 text-sm text-stone-600">
+              <p class="font-medium text-ink-900">What differs from the published version</p>
+              <ul class="mt-1.5 list-disc space-y-0.5 pl-5" data-testid="draft-changes-list">
+                {draftChangeLines().map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
+            <Button data-testid="discard-draft" variant="secondary" onClick={discardDraft}>
+              Discard changes
+            </Button>
+          </div>
+        </Card>
       ) : null}
 
       {tab === 'builder' ? (
@@ -1176,6 +1284,7 @@ export function AutomationDetail({ id }: { id?: string }) {
             selectedNodeId={selectedNodeId}
             centerTick={centerTick}
             channels={channels}
+            activeByNode={activeCounts?.byNode ?? null}
           />
 
         </div>
@@ -1191,7 +1300,7 @@ export function AutomationDetail({ id }: { id?: string }) {
           />
         </Card>
       ) : tab === 'journeys' ? (
-        <AutomationJourneys enrollments={enrollments} nodeLabel={nodeLabel} />
+        <AutomationJourneys enrollments={enrollments} nodeLabel={nodeLabel} onRemove={removeFromJourney} />
       ) : (
         <AutomationHistory versions={versions} onRevert={revert} />
       )}
@@ -1363,9 +1472,11 @@ function AutomationHistory({
 function AutomationJourneys({
   enrollments,
   nodeLabel,
+  onRemove,
 }: {
   enrollments: AutomationEnrollment[] | null;
   nodeLabel: (nodeId: string) => string;
+  onRemove: (e: AutomationEnrollment) => Promise<void>;
 }): ReturnType<typeof Card> {
   return (
     <Card class="p-5" data-testid="automation-journeys">
@@ -1385,13 +1496,19 @@ function AutomationJourneys({
             <li
               key={e.profile_id}
               data-testid="journey-row"
-              class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 rounded-xl border border-stone-200 bg-surface px-4 py-3 sm:grid-cols-[minmax(0,1.4fr)_auto_minmax(0,1fr)_auto_auto] sm:gap-4"
+              class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 rounded-xl border border-stone-200 bg-surface px-4 py-3 sm:grid-cols-[minmax(0,1.4fr)_auto_minmax(0,1fr)_auto_auto_2rem] sm:gap-4"
             >
-              {/* Profile (email, falling back to the profile id). */}
+              {/* Profile (email, falling back to phone / id) — opens the profile. */}
               <span class="min-w-0">
-                <span class="block truncate font-medium text-ink-900" title={e.email ?? e.profile_id}>
-                  {e.email ?? e.profile_id}
-                </span>
+                <button
+                  type="button"
+                  data-testid="journey-profile-link"
+                  class="block max-w-full truncate text-left font-medium text-brand-600 hover:text-brand-700 hover:underline"
+                  title={e.email ?? e.phone ?? e.profile_id}
+                  onClick={() => navigate(`/profiles/${e.profile_id}`)}
+                >
+                  {e.email ?? e.phone ?? e.profile_id}
+                </button>
               </span>
               {/* Status badge. */}
               <Badge data-testid="journey-status" tone={toneFor(e.status)}>
@@ -1413,6 +1530,22 @@ function AutomationJourneys({
               {/* Last updated at. */}
               <span class="text-xs text-stone-400" title="Last updated">
                 {whenLabel(e.updated_at)}
+              </span>
+              {/* Row actions — only someone still in the journey can be taken out. */}
+              <span class="justify-self-end">
+                {e.status === 'active' ? (
+                  <ActionMenu
+                    data-testid="journey-actions"
+                    label="Journey actions"
+                    items={[
+                      {
+                        label: 'Remove from automation',
+                        'data-testid': 'journey-remove',
+                        onSelect: () => onRemove(e),
+                      },
+                    ]}
+                  />
+                ) : null}
               </span>
             </li>
           ))}

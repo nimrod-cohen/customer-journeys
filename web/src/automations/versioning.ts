@@ -65,3 +65,32 @@ function sortDeep(value: unknown): unknown {
   }
   return value;
 }
+
+/** What a draft changed compared with the published version, by step id. */
+export interface DraftChanges {
+  readonly added: string[];
+  readonly removed: string[];
+  readonly changed: string[];
+  readonly exitRules: boolean;
+  readonly trigger: boolean;
+}
+
+/**
+ * Which steps a draft adds, removes or changes against the live definition — so the
+ * "Changes not published yet" badge can say WHAT changed instead of leaving people to
+ * guess. Uses the same noise-free comparison as {@link draftDiffersFrom}.
+ */
+export function draftChanges(
+  local: AutomationDefinition,
+  live: AutomationDefinition,
+  triggerChanged = false,
+): DraftChanges {
+  const a = local.nodes as Record<string, unknown>;
+  const b = live.nodes as Record<string, unknown>;
+  const added = Object.keys(a).filter((id) => !(id in b));
+  const removed = Object.keys(b).filter((id) => !(id in a));
+  const changed = Object.keys(a).filter((id) => id in b && !sameAutomationDefinition(a[id], b[id]));
+  const rulesOf = (d: AutomationDefinition): unknown => (d as { exitRules?: unknown }).exitRules ?? [];
+  const exitRules = !sameAutomationDefinition({ r: rulesOf(local) }, { r: rulesOf(live) });
+  return { added, removed, changed, exitRules, trigger: triggerChanged || local.startNode !== live.startNode };
+}

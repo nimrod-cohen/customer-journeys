@@ -128,6 +128,9 @@ import {
   buildSweepQuery,
   withWorkspaceTx,
   runStatementsInWorkspaceTx as automationRunnerTx,
+  buildExitEnrollment,
+  buildCancelPendingAutomationOutbox,
+  buildExitActivityInsert,
   type AutomationLifecycleAction,
   type AutomationCountRow,
   type EnrollDeps,
@@ -5834,6 +5837,7 @@ export const listAutomationEnrollments: Handler = async (ctx, pool, req) => {
   const { rows } = await pool.query<{
     profile_id: string;
     email: string | null;
+    phone: string | null;
     status: string;
     current_node: string;
     enrolled_at: string;
@@ -5841,7 +5845,7 @@ export const listAutomationEnrollments: Handler = async (ctx, pool, req) => {
     exit_reason: string | null;
     restarts: number;
   }>(
-    `SELECT e.profile_id, p.email, e.status, e.current_node, e.enrolled_at, e.updated_at,
+    `SELECT e.profile_id, p.email, p.phone, e.status, e.current_node, e.enrolled_at, e.updated_at,
             e.exit_reason, e.restarts
      FROM automation_enrollments e
      JOIN profiles p ON p.id = e.profile_id AND p.workspace_id = e.workspace_id
@@ -5850,7 +5854,61 @@ export const listAutomationEnrollments: Handler = async (ctx, pool, req) => {
      LIMIT 200`,
     [ctx.workspaceId, id],
   );
-  return ok({ enrollments: rows });
+  // Counts over EVERYONE (not just the 200 listed): how many are still in the journey,
+  // and on which step each of them is parked — the builder shows these on the cards.
+  const c = await pool.query<{ current_node: string; n: number }>(
+    `SELECT current_node, count(*)::int AS n FROM automation_enrollments
+      WHERE workspace_id = $1 AND automation_id = $2 AND status = 'active'
+      GROUP BY current_node`,
+    [ctx.workspaceId, id],
+  );
+  const activeByNode: Record<string, number> = {};
+  let active = 0;
+  for (const r of c.rows) {
+    activeByNode[r.current_node] = r.n;
+    active += r.n;
+  }
+  return ok({ enrollments: rows, active, activeByNode });
+};
+
+/**
+ * POST /automations/:id/enrollments/:profileId/remove — take ONE person out of a journey
+ * they are still in. Same effect as an exit rule firing: pending sends are cancelled, the
+ * enrollment is `exited` with a reason, and the activity feed records it — in one tx.
+ * Their enrollment row stays, so the 'once' policy keeps them from re-entering.
+ */
+export const removeFromAutomation: Handler = async (ctx, pool, req) => {
+  const id = req.params.id!;
+  const profileId = req.params.profileId!;
+  const sel = await pool.query<{ id: string; status: string; name: string }>(
+    `SELECT e.id, e.status, a.name FROM automation_enrollments e
+       JOIN automations a ON a.id = e.automation_id AND a.workspace_id = e.workspace_id
+      WHERE e.workspace_id = $1 AND e.automation_id = $2 AND e.profile_id = $3`,
+    [ctx.workspaceId, id, profileId],
+  );
+  const row = sel.rows[0];
+  if (!row) return ok({ error: 'not found' }, 404); // foreign automation/profile (inv.2)
+  // Only someone still IN the journey can be taken out; a finished run is history.
+  if (row.status !== 'active') return ok({ error: 'This person is no longer in the journey.' }, 409);
+  await automationRunnerTx(pool, ctx.workspaceId, [
+    buildCancelPendingAutomationOutbox(ctx.workspaceId, id, profileId, 'removed from automation'),
+    buildExitEnrollment(ctx.workspaceId, row.id, 'Removed manually'),
+    buildExitActivityInsert(ctx.workspaceId, profileId, 'exit', `Removed from "${row.name}" by a user`),
+  ]);
+  return ok({ removed: true });
+};
+
+/** DELETE /automations/:id/draft — throw the draft away; the builder goes back to live. */
+export const discardAutomationDraft: Handler = async (ctx, pool, req) => {
+  const upd = scopedQuery(
+    ctx.workspaceId,
+    `UPDATE automations SET draft_definition = NULL, draft_trigger_segment_id = NULL, draft_trigger_on = NULL
+      WHERE id = $1 AND active_version_id IS NOT NULL`,
+    [req.params.id!],
+  );
+  const { rowCount } = await pool.query(upd.text, upd.values);
+  if (!rowCount) return ok({ error: 'not found' }, 404);
+  return ok({ discarded: true });
 };
 
 // ---------------------------------------------------------------------------
@@ -8920,6 +8978,8 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'GET /automations/:id': getAutomation,
   'GET /automations/:id/versions': listAutomationVersions,
   'GET /automations/:id/enrollments': listAutomationEnrollments,
+  'POST /automations/:id/enrollments/:profileId/remove': removeFromAutomation,
+  'DELETE /automations/:id/draft': discardAutomationDraft,
   'POST /automations': createAutomation,
   'DELETE /automations/:id': deleteAutomation,
   'PUT /automations/:id': updateAutomation,

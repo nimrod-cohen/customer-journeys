@@ -93,6 +93,7 @@ export function AutomationCanvas({
   selectedNodeId,
   centerTick,
   channels,
+  activeByNode,
 }: {
   model: CanvasModel;
   onInsert: (edge: CanvasEdge) => void;
@@ -123,6 +124,8 @@ export function AutomationCanvas({
   /** Which messaging channels have a connector. A SEND node whose channel is
    *  disabled renders INACTIVE (greyed + a badge) — the runner skips it. */
   channels?: { email: boolean; sms: boolean; whatsapp: boolean } | null;
+  /** How many people are on each step right now (node id → count), shown on the card. */
+  activeByNode?: Readonly<Record<string, number>> | null;
 }): JSX.Element {
   const layout = layoutDefinition(buildDefinition(model));
 
@@ -642,6 +645,15 @@ export function AutomationCanvas({
                       class="ml-1.5 inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200"
                     >
                       {isPaused ? 'Paused' : 'Skipped'}
+                    </span>
+                  ) : null}
+                  {activeByNode?.[cn.id] ? (
+                    <span
+                      data-testid="node-active-count"
+                      title={`${activeByNode[cn.id]} ${activeByNode[cn.id] === 1 ? 'person is' : 'people are'} on this step now`}
+                      class="ml-1.5 inline-flex items-center rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800 ring-1 ring-inset ring-sky-200"
+                    >
+                      {activeByNode[cn.id]} {dt === 'wait' || dt === 'wait_until' || dt === 'hour_of_day_window' ? 'waiting' : 'here'}
                     </span>
                   ) : null}
                   <p class={`mt-1.5 truncate text-sm font-medium ${muted ? 'text-stone-400' : 'text-ink-900'}`}>

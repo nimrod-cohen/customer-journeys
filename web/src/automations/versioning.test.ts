@@ -1,6 +1,6 @@
 // Unit: the pure automation-versioning helpers (§9B builder). Pure — no I/O.
 import { describe, it, expect } from 'vitest';
-import { backfillAllowed, draftDiffersFrom, stableStringify } from './versioning.js';
+import { backfillAllowed, draftChanges, draftDiffersFrom, stableStringify } from './versioning.js';
 import type { AutomationDefinition } from './model.js';
 
 const segmentEntry: AutomationDefinition = {
@@ -76,5 +76,42 @@ describe('draftDiffersFrom — no phantom changes', () => {
   it('an untouched automation whose live copy stores an empty exit-rule list is not dirty', () => {
     const liveWithEmpty = { ...segmentEntry, exitRules: [] } as unknown as AutomationDefinition;
     expect(draftDiffersFrom(segmentEntry, liveWithEmpty, 'seg-1', 'seg-1')).toBe(false);
+  });
+});
+
+describe('draftChanges', () => {
+  const live = {
+    startNode: 't',
+    nodes: {
+      t: { type: 'trigger', kind: 'manual', next: 'w' },
+      w: { type: 'wait', delay: 'PT1H', next: 'x' },
+      x: { type: 'exit' },
+    },
+  } as unknown as AutomationDefinition;
+
+  it('reports nothing for an identical draft (key order and noise ignored)', () => {
+    const same = {
+      nodes: { x: { type: 'exit' }, w: { next: 'x', delay: 'PT1H', type: 'wait', paused: false }, t: live.nodes.t },
+      startNode: 't',
+      exitRules: [],
+    } as unknown as AutomationDefinition;
+    expect(draftChanges(same, live)).toEqual({ added: [], removed: [], changed: [], exitRules: false, trigger: false });
+  });
+
+  it('names changed, added and removed steps', () => {
+    const draft = {
+      startNode: 't',
+      nodes: {
+        t: { type: 'trigger', kind: 'manual', next: 'w' },
+        w: { type: 'wait', delay: 'PT2H', next: 'x2' },
+        x2: { type: 'exit' },
+      },
+      exitRules: [{ id: 'r', when: { kind: 'segment_exit', segmentId: 's' }, action: 'exit' }],
+    } as unknown as AutomationDefinition;
+    const c = draftChanges(draft, live);
+    expect(c.changed).toEqual(['w']);
+    expect(c.added).toEqual(['x2']);
+    expect(c.removed).toEqual(['x']);
+    expect(c.exitRules).toBe(true);
   });
 });

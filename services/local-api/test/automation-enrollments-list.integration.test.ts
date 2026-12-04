@@ -51,6 +51,8 @@ describeMaybe('GET /automations/:id/enrollments + list hasDraft (real Postgres)'
 
   async function cleanup(): Promise<void> {
     for (const ws of [WS, WS_B]) {
+      await world.pool.query('DELETE FROM activity_log WHERE workspace_id = $1', [ws]);
+      await world.pool.query('DELETE FROM outbox WHERE workspace_id = $1', [ws]);
       await world.pool.query('DELETE FROM automation_enrollments WHERE workspace_id = $1', [ws]);
       await world.pool.query("UPDATE automations SET active_version_id = NULL WHERE workspace_id = $1", [ws]);
       await world.pool.query('DELETE FROM automation_versions WHERE workspace_id = $1', [ws]);
@@ -136,5 +138,69 @@ describeMaybe('GET /automations/:id/enrollments + list hasDraft (real Postgres)'
       body: { version_id: pub.rows[0]!.id },
     });
     expect(res.status).toBe(409);
+  });
+
+  it('returns the active count and how many are on each step (over everyone, not the page)', async () => {
+    const camp = await makeAutomation(WS);
+    await enroll(WS, camp, 'c1@a.test', 'active', 'w');
+    await enroll(WS, camp, 'c2@a.test', 'active', 'w');
+    await enroll(WS, camp, 'c3@a.test', 'active', 'start');
+    await enroll(WS, camp, 'c4@a.test', 'completed', 'x');
+    const res = await call(world.env, 'GET', `/automations/${camp}/enrollments`, { token: tok() });
+    const body = res.body as { active: number; activeByNode: Record<string, number> };
+    expect(body.active).toBe(3);
+    expect(body.activeByNode).toEqual({ w: 2, start: 1 });
+  });
+
+  it('removes an active person: exited, pending sends cancelled, logged; a finished one → 409', async () => {
+    const camp = await makeAutomation(WS);
+    const p = await enroll(WS, camp, 'rm@a.test', 'active', 'w');
+    await world.pool.query(
+      `INSERT INTO outbox (workspace_id, automation_id, profile_id, template_id, status, dedupe_key, payload)
+       VALUES ($1,$2,$3,NULL,'pending',$4,'{}'::jsonb)`,
+      [WS, camp, p, `rm-test:${p}`],
+    );
+
+    const res = await call(world.env, 'POST', `/automations/${camp}/enrollments/${p}/remove`, { token: tok(), body: {} });
+    expect(res.status).toBe(200);
+    const e = await world.pool.query('SELECT status, exit_reason FROM automation_enrollments WHERE profile_id = $1', [p]);
+    expect(e.rows[0]).toMatchObject({ status: 'exited', exit_reason: 'Removed manually' });
+    const o = await world.pool.query("SELECT count(*)::int AS n FROM outbox WHERE profile_id = $1 AND status = 'pending'", [p]);
+    expect(o.rows[0].n).toBe(0);
+    const log = await world.pool.query(
+      "SELECT count(*)::int AS n FROM activity_log WHERE profile_id = $1 AND type = 'automation_exited'",
+      [p],
+    );
+    expect(log.rows[0].n).toBe(1);
+
+    const again = await call(world.env, 'POST', `/automations/${camp}/enrollments/${p}/remove`, { token: tok(), body: {} });
+    expect(again.status).toBe(409);
+  });
+
+  it('remove: a foreign automation → 404 (inv.2)', async () => {
+    const campB = await makeAutomation(WS_B);
+    const p = await enroll(WS_B, campB, 'rmb@b.test', 'active', 'start');
+    const res = await call(world.env, 'POST', `/automations/${campB}/enrollments/${p}/remove`, { token: tok(), body: {} });
+    expect(res.status).toBe(404);
+    const e = await world.pool.query('SELECT status FROM automation_enrollments WHERE profile_id = $1', [p]);
+    expect(e.rows[0].status).toBe('active');
+  });
+
+  it('DELETE /automations/:id/draft discards a published automation draft (foreign → 404)', async () => {
+    const camp = await makeAutomation(WS, { draft: true });
+    const v = await world.pool.query<{ id: string }>(
+      `INSERT INTO automation_versions (workspace_id, automation_id, version, name, definition)
+       VALUES ($1,$2,1,'v1',$3::jsonb) RETURNING id`,
+      [WS, camp, JSON.stringify(DEF)],
+    );
+    await world.pool.query('UPDATE automations SET active_version_id = $1 WHERE id = $2', [v.rows[0]!.id, camp]);
+    const res = await call(world.env, 'DELETE', `/automations/${camp}/draft`, { token: tok() });
+    expect(res.status).toBe(200);
+    const r = await world.pool.query('SELECT draft_definition FROM automations WHERE id = $1', [camp]);
+    expect(r.rows[0].draft_definition).toBeNull();
+
+    const campB = await makeAutomation(WS_B, { draft: true });
+    const foreign = await call(world.env, 'DELETE', `/automations/${campB}/draft`, { token: tok() });
+    expect(foreign.status).toBe(404);
   });
 });
