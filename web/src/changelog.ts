@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.3.1',
+    date: '2026-12-05',
+    changes: [
+      'The "what differs" list now says which version has a step paused — the published one or your draft — instead of just "paused".',
+    ],
+  },
+  {
     version: '1.3.0',
     date: '2026-12-05',
     changes: [
