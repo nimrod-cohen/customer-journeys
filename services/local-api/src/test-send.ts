@@ -83,3 +83,31 @@ export function testSendMerge(
 function escapeAttr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 }
+
+/** The most addresses one test send may go to. */
+export const MAX_TEST_RECIPIENTS = 10;
+
+/**
+ * Split the tester's "Send to" field into recipients: comma-separated (an array is
+ * accepted too), trimmed, blanks dropped, duplicates removed (case-insensitively, so
+ * nobody gets the same test twice). Returns an error string past `MAX_TEST_RECIPIENTS`.
+ */
+export function parseTestRecipients(raw: unknown): string[] | { error: string } {
+  const parts = Array.isArray(raw)
+    ? raw.filter((x): x is string => typeof x === 'string')
+    : typeof raw === 'string'
+      ? raw.split(',')
+      : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of parts) {
+    const v = p.trim();
+    if (!v || seen.has(v.toLowerCase())) continue;
+    seen.add(v.toLowerCase());
+    out.push(v);
+  }
+  if (out.length > MAX_TEST_RECIPIENTS) {
+    return { error: `A test can go to at most ${MAX_TEST_RECIPIENTS} recipients (got ${out.length}).` };
+  }
+  return out;
+}

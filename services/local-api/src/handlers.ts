@@ -177,7 +177,7 @@ import { parseThemeColors } from '@cdp/shared/email-design';
 import { describeDeliveryStatus } from './delivery-status.js';
 import { isPolicyBlock } from '@cdp/service-feedback';
 import { loadMailHealth } from './mail-health.js';
-import { findSendStep, testSendMerge, withTestPrefix } from './test-send.js';
+import { findSendStep, parseTestRecipients, testSendMerge, withTestPrefix } from './test-send.js';
 import {
   verifySelfHostedDomain,
   nodeDnsResolver,
@@ -5099,7 +5099,11 @@ export const listTestSendCandidates: Handler = async (ctx, pool, req) => {
  *
  * Body: `{ profile_id, event_id?, to? }`. `to` is an email for an email step
  * (default: the signed-in user's address) and a phone for an SMS/WhatsApp step
- * (required). The step is read from the DRAFT, since that is what is being edited.
+ * (required) — or up to MAX_TEST_RECIPIENTS of them, comma-separated. Every address
+ * is validated before anything is sent; then each is sent and consent-checked on its
+ * own, so one refusal never stops the rest. One recipient answers in the original
+ * `{sent, to, …}` shape; several answer `{sent: <count>, requested, results[]}`.
+ * The step is read from the DRAFT, since that is what is being edited.
  *
  * Writes NOTHING about the customer (no enrollment, outbox, messages_log or profile
  * change), so it never shows in their timeline or in any automation metric. The
@@ -5115,7 +5119,8 @@ export const testSendAutomationStep: Handler = async (ctx, pool, req, deps) => {
   const profileId = typeof b.profile_id === 'string' ? b.profile_id.trim() : '';
   if (!profileId) return ok({ error: 'Choose a customer to test with.' }, 400);
   const eventId = typeof b.event_id === 'string' && b.event_id.trim() ? b.event_id.trim() : null;
-  const rawTo = typeof b.to === 'string' ? b.to.trim() : '';
+  const parsedTo = parseTestRecipients(b.to);
+  if (!Array.isArray(parsedTo)) return ok({ error: parsedTo.error }, 400);
 
   const a = await pool.query<{ name: string; definition: unknown; draft_definition: unknown }>(
     'SELECT name, definition, draft_definition FROM automations WHERE workspace_id = $1 AND id = $2',
@@ -5170,31 +5175,33 @@ export const testSendAutomationStep: Handler = async (ctx, pool, req, deps) => {
     );
   };
 
+  type TestResult = { to: string; sent: boolean; reason?: string; error?: string } & Record<string, unknown>;
+  // One recipient keeps the original response (502 on a provider failure); several
+  // report each outcome, isolated, under `results`.
+  const respond = (medium: string, results: TestResult[]) => {
+    if (results.length === 1) return ok({ ...results[0]!, medium }, results[0]!.error ? 502 : 200);
+    return ok({
+      sent: results.filter((r) => r.sent).length,
+      requested: results.length,
+      medium,
+      results,
+      ...(results.some((r) => r.simulated) ? { simulated: true } : {}),
+    });
+  };
+
   // ── SMS / WhatsApp ───────────────────────────────────────────────────────────
   if (step.medium !== 'email') {
     if (!step.textBody.trim() && !step.waTemplate) return ok({ error: 'Add a message body to this step first.' }, 409);
-    if (!rawTo) return ok({ error: 'Enter the phone number to send the test to.' }, 400);
-    const phone = normalizePhone(rawTo, await defaultPhoneCountry(pool, ws));
-    if (!phone) return ok({ error: `'${rawTo}' is not a valid phone number.` }, 400);
+    if (parsedTo.length === 0) return ok({ error: 'Enter the phone number to send the test to.' }, 400);
+    const country = await defaultPhoneCountry(pool, ws);
+    const phones: string[] = [];
+    for (const raw of parsedTo) {
+      const phone = normalizePhone(raw, country);
+      if (!phone) return ok({ error: `'${raw}' is not a valid phone number.` }, 400);
+      if (!phones.includes(phone)) phones.push(phone);
+    }
     const st = await pool.query<{ status: string }>('SELECT status FROM workspaces WHERE id = $1', [ws]);
     if (st.rows[0]?.status !== 'active') return ok({ error: 'This workspace is not active, so it cannot send.' }, 409);
-
-    // Consent is the TEST phone's: an opt-out on whoever owns that number blocks it.
-    const o = await pool.query(
-      `SELECT 1 FROM profiles pr JOIN channel_optouts co
-          ON co.workspace_id = pr.workspace_id AND co.profile_id = pr.id AND co.medium_group = 'sms_whatsapp'
-        WHERE pr.workspace_id = $1 AND pr.phone = $2`,
-      [ws, phone],
-    );
-    const verdict = decideTransactionalText({ phone, optedOut: (o.rowCount ?? 0) > 0 });
-    if (!verdict.send) {
-      const reason = 'that number opted out of SMS/WhatsApp';
-      await logTestSend(step.medium, phone, 'skipped', reason);
-      return ok({ sent: false, medium: step.medium, to: phone, reason });
-    }
-
-    const merge = baseMerge;
-    const body = withTestPrefix(renderExpression(step.textBody, merge, testJs));
     const reader = {
       query: async <T = Record<string, unknown>>(text: string, values?: readonly unknown[]) => {
         const r = await pool.query(text, values ? [...values] : undefined);
@@ -5203,29 +5210,53 @@ export const testSendAutomationStep: Handler = async (ctx, pool, req, deps) => {
     };
     const cfg = await channelConfigForWorkspace(reader, ws, step.medium);
     const provider = resolveChannelProvider(step.medium, cfg ?? undefined, deps.channelHttp);
-    try {
-      await provider.send({
-        to: phone,
-        body,
-        // An approved WhatsApp template has fixed wording, so the [TEST] prefix
-        // cannot be added to it — only its parameters carry the customer's data.
-        ...(step.waTemplate
-          ? {
-              template: {
-                name: step.waTemplate.name,
-                language: step.waTemplate.language,
-                bodyParams: step.waTemplate.params.map((x) => renderExpression(x, merge, testJs)),
-              },
-            }
-          : {}),
-      });
-    } catch (e) {
-      const error = e instanceof Error ? e.message : 'send failed';
-      await logTestSend(step.medium, phone, 'failed', error);
-      return ok({ sent: false, medium: step.medium, to: phone, error }, 502);
-    }
-    await logTestSend(step.medium, phone, 'success', '');
-    return ok({ sent: true, medium: step.medium, to: phone, body, ...(step.waTemplate ? { template: step.waTemplate.name } : {}) });
+    const medium = step.medium;
+    const waTemplate = step.waTemplate;
+    const merge = baseMerge;
+    const body = withTestPrefix(renderExpression(step.textBody, merge, testJs));
+
+    const sendTextTest = async (phone: string): Promise<TestResult> => {
+      // Consent is the TEST phone's: an opt-out on whoever owns that number blocks it.
+      const o = await pool.query(
+        `SELECT 1 FROM profiles pr JOIN channel_optouts co
+            ON co.workspace_id = pr.workspace_id AND co.profile_id = pr.id AND co.medium_group = 'sms_whatsapp'
+          WHERE pr.workspace_id = $1 AND pr.phone = $2`,
+        [ws, phone],
+      );
+      const verdict = decideTransactionalText({ phone, optedOut: (o.rowCount ?? 0) > 0 });
+      if (!verdict.send) {
+        const reason = 'that number opted out of SMS/WhatsApp';
+        await logTestSend(medium, phone, 'skipped', reason);
+        return { sent: false, to: phone, reason };
+      }
+      try {
+        await provider.send({
+          to: phone,
+          body,
+          // An approved WhatsApp template has fixed wording, so the [TEST] prefix
+          // cannot be added to it — only its parameters carry the customer's data.
+          ...(waTemplate
+            ? {
+                template: {
+                  name: waTemplate.name,
+                  language: waTemplate.language,
+                  bodyParams: waTemplate.params.map((x) => renderExpression(x, merge, testJs)),
+                },
+              }
+            : {}),
+        });
+      } catch (e) {
+        const error = e instanceof Error ? e.message : 'send failed';
+        await logTestSend(medium, phone, 'failed', error);
+        return { sent: false, to: phone, error };
+      }
+      await logTestSend(medium, phone, 'success', '');
+      return { sent: true, to: phone, body, ...(waTemplate ? { template: waTemplate.name } : {}) };
+    };
+
+    const results: TestResult[] = [];
+    for (const phone of phones) results.push(await sendTextTest(phone));
+    return respond(medium, results);
   }
 
   // ── Email ────────────────────────────────────────────────────────────────────
@@ -5259,26 +5290,9 @@ export const testSendAutomationStep: Handler = async (ctx, pool, req, deps) => {
     }
   }
 
-  const to = rawTo || (await resolveEmail(pool, ctx.userId));
-  if (!isEmailAddress(to)) return ok({ error: `'${to}' is not a valid email address.` }, 400);
-
-  // Suppression, bounce and consent state of the TEST address — never the
-  // customer's, who is not receiving anything.
-  const r = await pool.query<{ email_status: string | null; reason: string | null }>(
-    `SELECT pr.email_status, s.reason
-       FROM (SELECT $2::citext AS email) x
-       LEFT JOIN profiles pr ON pr.workspace_id = $1 AND pr.email = x.email
-       LEFT JOIN suppressions s ON s.workspace_id = $1 AND s.email = x.email`,
-    [ws, to],
-  );
-  const verdict = decideTransactionalSend(
-    { email: to, suppressionReason: r.rows[0]?.reason ?? null, emailStatus: r.rows[0]?.email_status ?? null },
-  );
-  if (!verdict.send) {
-    // The shared decision speaks to API callers; say it in the app's words.
-    const reason = r.rows[0]?.reason === 'unsubscribe' ? 'that address unsubscribed from this workspace’s email' : verdict.reason;
-    await logTestSend('email', to, 'skipped', reason);
-    return ok({ sent: false, medium: 'email', to, reason });
+  const recipients = parsedTo.length ? parsedTo : [await resolveEmail(pool, ctx.userId)];
+  for (const to of recipients) {
+    if (!isEmailAddress(to)) return ok({ error: `'${to}' is not a valid email address.` }, 400);
   }
 
   // The unsubscribe link is the TESTED CUSTOMER's own preference-center link — what
@@ -5297,17 +5311,43 @@ export const testSendAutomationStep: Handler = async (ctx, pool, req, deps) => {
   const merge = testSendMerge(profile, eventPayload, unsubscribeUrl);
   const rendered = renderTransactional({ subject: tpl.subject, html: tpl.compiled_html }, merge, undefined, testJs);
   const subject = withTestPrefix(rendered.subject);
-  try {
-    // No List-Unsubscribe header and no tracking: both would be the customer's.
-    await ses.sendEmail({ from, to, subject, html: rendered.html, messageId: randomUUID() });
-  } catch (e) {
-    const error = e instanceof Error ? e.message : 'send failed';
-    await logTestSend('email', to, 'failed', error);
-    return ok({ sent: false, medium: 'email', to, error }, 502);
-  }
   const simulated = mode !== 'real';
-  await logTestSend('email', to, 'success', simulated ? 'simulated, no email provider connected' : '');
-  return ok({ sent: true, medium: 'email', to, subject, ...(simulated ? { simulated: true } : {}) });
+
+  const sendEmailTest = async (to: string): Promise<TestResult> => {
+    // Suppression, bounce and consent state of the TEST address — never the
+    // customer's, who is not receiving anything.
+    const r = await pool.query<{ email_status: string | null; reason: string | null }>(
+      `SELECT pr.email_status, s.reason
+         FROM (SELECT $2::citext AS email) x
+         LEFT JOIN profiles pr ON pr.workspace_id = $1 AND pr.email = x.email
+         LEFT JOIN suppressions s ON s.workspace_id = $1 AND s.email = x.email`,
+      [ws, to],
+    );
+    const verdict = decideTransactionalSend(
+      { email: to, suppressionReason: r.rows[0]?.reason ?? null, emailStatus: r.rows[0]?.email_status ?? null },
+    );
+    if (!verdict.send) {
+      // The shared decision speaks to API callers; say it in the app's words.
+      const reason = r.rows[0]?.reason === 'unsubscribe' ? 'that address unsubscribed from this workspace’s email' : verdict.reason;
+      await logTestSend('email', to, 'skipped', reason);
+      return { sent: false, to, reason };
+    }
+
+    try {
+      // No List-Unsubscribe header and no tracking: both would be the customer's.
+      await ses.sendEmail({ from, to, subject, html: rendered.html, messageId: randomUUID() });
+    } catch (e) {
+      const error = e instanceof Error ? e.message : 'send failed';
+      await logTestSend('email', to, 'failed', error);
+      return { sent: false, to, error };
+    }
+    await logTestSend('email', to, 'success', simulated ? 'simulated, no email provider connected' : '');
+    return { sent: true, to, subject, ...(simulated ? { simulated: true } : {}) };
+  };
+
+  const results: TestResult[] = [];
+  for (const to of recipients) results.push(await sendEmailTest(to));
+  return respond('email', results);
 };
 
 /**

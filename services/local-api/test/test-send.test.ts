@@ -1,7 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { findSendStep, testSendMerge, withTestPrefix } from '../src/test-send.js';
+import { findSendStep, parseTestRecipients, testSendMerge, withTestPrefix } from '../src/test-send.js';
 
 describe('test-send helpers', () => {
+  it('splits comma-separated recipients, trimming, dropping blanks and duplicates', () => {
+    expect(parseTestRecipients(' a@x.test, b@x.test ,,A@x.test ')).toEqual(['a@x.test', 'b@x.test']);
+    expect(parseTestRecipients(['+97254', ' +97255 '])).toEqual(['+97254', '+97255']);
+    expect(parseTestRecipients('')).toEqual([]);
+    expect(parseTestRecipients(undefined)).toEqual([]);
+  });
+
+  it('refuses more than 10 recipients', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => `u${i}@x.test`);
+    expect(parseTestRecipients(ten.join(','))).toHaveLength(10);
+    expect(parseTestRecipients([...ten, 'u10@x.test'].join(','))).toEqual({ error: expect.stringMatching(/at most 10/) });
+  });
+
   it('prefixes once', () => {
     expect(withTestPrefix('Hi')).toBe('[TEST] Hi');
     expect(withTestPrefix('[TEST] Hi')).toBe('[TEST] Hi');

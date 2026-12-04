@@ -9,7 +9,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, sessionStore } from '../../store/session.js';
 import { useStore } from '../../store/store.js';
-import { Button, Field, Input } from '../../ui/kit.js';
+import { ChipInput } from '../../ui/ChipInput.js';
+import { chipValues } from '../../ui/chips.js';
+import { Button, Field } from '../../ui/kit.js';
 import { showToast } from '../../ui/toast.js';
 import type { SendMedium } from '../node-config.js';
 
@@ -29,12 +31,23 @@ interface CandidatesResponse {
   candidates: Candidate[];
 }
 
-interface TestSendResult {
+/** The most recipients one test may go to (the server enforces the same). */
+const MAX_RECIPIENTS = 10;
+
+interface TestSendOne {
   sent: boolean;
   to: string;
   reason?: string;
+  error?: string;
   simulated?: boolean;
 }
+
+/** One recipient → that outcome; several → a count plus each outcome. */
+type TestSendResult = TestSendOne | { sent: number; requested: number; results: TestSendOne[]; simulated?: boolean };
+
+// Loose shape checks to flag a bubble red; the server does the real validation.
+const looksLikeEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+const looksLikePhone = (v: string) => /^\+?[\d\s\-().]{6,}$/.test(v);
 
 /** What made this customer a candidate, in a few words. */
 function triggerVerb(res: CandidatesResponse, c: Candidate): string {
@@ -68,11 +81,13 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
   const [list, setList] = useState<CandidatesResponse | null>(null);
   const [picked, setPicked] = useState<Candidate | null>(null);
   const isText = props.medium !== 'email';
-  const [to, setTo] = useState('');
+  const [chips, setChips] = useState<string[]>([]);
+  const [draft, setDraft] = useState('');
 
   // The recipient defaults to the signed-in user's own email; a text step needs a phone.
   useEffect(() => {
-    setTo(isText ? '' : session.email ?? '');
+    setChips(!isText && session.email ? [session.email] : []);
+    setDraft('');
   }, [isText, session.email]);
 
   // Re-read every time the panel opens: the trigger may have just been edited.
@@ -94,6 +109,10 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
 
   if (!props.automationId) return null;
 
+  const to = chipValues(chips, draft);
+  const recipients = to.length;
+  const tooMany = recipients > MAX_RECIPIENTS;
+
   const send = async (): Promise<void> => {
     if (!picked) {
       showToast('Choose a customer to test with.', { tone: 'error' });
@@ -106,11 +125,23 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
           body: {
             profile_id: picked.profile_id,
             ...(picked.event_id ? { event_id: picked.event_id } : {}),
-            ...(to.trim() ? { to: to.trim() } : {}),
+            ...(to.length ? { to: to.join(', ') } : {}),
           },
         },
       );
-      if (!res.sent) {
+      if ('results' in res) {
+        const failed = res.results.filter((r) => !r.sent);
+        const failedText = failed.map((r) => `${r.to} (${r.reason ?? r.error ?? 'refused'})`).join(', ');
+        if (res.sent === 0) {
+          showToast(`Test not sent: ${failedText}.`, { tone: 'error' });
+        } else if (res.simulated) {
+          showToast(`Test rendered for ${res.sent} of ${res.requested}, but no email provider is connected, so nothing was delivered.`, { tone: 'info' });
+        } else if (failed.length) {
+          showToast(`Test sent to ${res.sent} of ${res.requested}. Not sent: ${failedText}.`, { tone: 'info' });
+        } else {
+          showToast(`Test sent to ${res.sent} recipients.`, { tone: 'success' });
+        }
+      } else if (!res.sent) {
         showToast(`Test not sent: ${res.reason ?? 'refused'}.`, { tone: 'error' });
       } else if (res.simulated) {
         showToast(`Test rendered for ${res.to}, but no email provider is connected, so nothing was delivered.`, { tone: 'info' });
@@ -187,15 +218,25 @@ export function TestSendPanel(props: { automationId: string | null; nodeId: stri
         )}
       </Field>
       <Field label={isText ? 'Send to phone' : 'Send to'}>
-        <Input
+        <ChipInput
           data-testid="send-test-to"
-          type={isText ? 'tel' : 'email'}
+          inputMode={isText ? 'tel' : 'email'}
           placeholder={isText ? '+972…' : 'you@example.com'}
-          value={to}
-          onInput={(e: Event) => setTo((e.target as HTMLInputElement).value)}
+          chips={chips}
+          draft={draft}
+          invalid={(v) => !(isText ? looksLikePhone(v) : looksLikeEmail(v))}
+          onChange={(c, d) => {
+            setChips(c);
+            setDraft(d);
+          }}
         />
+        <p class={`mt-1 text-xs ${tooMany ? 'text-red-600' : 'text-stone-500'}`} data-testid="send-test-to-hint">
+          {tooMany
+            ? `At most ${MAX_RECIPIENTS} recipients — remove ${recipients - MAX_RECIPIENTS}.`
+            : `Type a comma after each one (up to ${MAX_RECIPIENTS}).`}
+        </p>
       </Field>
-      <Button data-testid="send-test-submit" disabled={!picked || !to.trim()} onClick={send}>
+      <Button data-testid="send-test-submit" disabled={!picked || !recipients || tooMany} onClick={send}>
         Send test
       </Button>
     </div>
