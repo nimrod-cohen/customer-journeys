@@ -58,7 +58,7 @@ describe('buildEnrollmentInsert', () => {
   it('is ON CONFLICT (automation_id, profile_id) DO NOTHING with workspace_id at $1', () => {
     const q = buildEnrollmentInsert('ws', 'c1', 'p1', 'start');
     expect(q.values).toEqual(['ws', 'c1', 'p1', 'start']);
-    expect(q.text).toMatch(/ON CONFLICT \(automation_id, profile_id\) DO NOTHING/);
+    expect(q.text).toMatch(/ON CONFLICT \(automation_id, profile_id, entry\) DO NOTHING/);
   });
   it('throws on falsy workspaceId', () => {
     expect(() => buildEnrollmentInsert('', 'c', 'p', 's')).toThrow();

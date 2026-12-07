@@ -137,6 +137,7 @@ import {
   type AutomationDefinition,
   type RunDeps,
   evaluateEventPayloadFilter,
+  isReentryPolicy,
 } from '@cdp/service-automation-runner';
 import { fetchWebhookClient } from '@cdp/runner-webhook';
 import { runBroadcast, buildDueScheduledBroadcastsQuery } from '@cdp/service-broadcast';
@@ -4724,13 +4725,14 @@ export const getAutomation: Handler = async (ctx, pool, req) => {
     trigger_on: string | null;
     draft_trigger_on: string | null;
     keep_while_in_segment: string | null;
+    reentry: string;
     active_version_id: string | null;
     active_version: number | null;
     active_version_name: string | null;
   }>(
     `SELECT c.id, c.name, c.description, c.status, c.definition, c.draft_definition, c.trigger_segment_id,
             c.draft_trigger_segment_id, c.trigger_on, c.draft_trigger_on, c.keep_while_in_segment,
-            c.active_version_id,
+            c.reentry, c.active_version_id,
             av.version AS active_version, av.name AS active_version_name
      FROM automations c
      LEFT JOIN automation_versions av ON av.id = c.active_version_id AND av.workspace_id = c.workspace_id
@@ -4777,6 +4779,7 @@ export const getAutomation: Handler = async (ctx, pool, req) => {
     trigger_segment_id: triggerSegmentId, // draft trigger ?? live trigger
     trigger_on: triggerOn, // draft direction ?? live direction
     keep_while_in_segment: r.keep_while_in_segment,
+    reentry: r.reentry, // once | after_exit | concurrent — applies immediately, not drafted
     // topic_id moved to per-send-node config — clients read it from
     // each `action.kind = 'send'` node's `topic_id`.
   };
@@ -4828,9 +4831,10 @@ export const createAutomation: Handler = async (ctx, pool, req) => {
   // trigger_on: fire on segment ENTER (default) or EXIT. keep_while_in_segment:
   // optional gate that exits the enrollment when the profile leaves that segment.
   const triggerOn = b.trigger_on === 'exit' ? 'exit' : 'enter';
+  if (b.reentry !== undefined && !isReentryPolicy(b.reentry)) return ok({ error: REENTRY_ERROR }, 400);
   const { rows } = await pool.query(
-    `INSERT INTO automations (workspace_id, name, definition, trigger_segment_id, trigger_on, keep_while_in_segment, description)
-     VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7) RETURNING id, name, description, status, trigger_on, keep_while_in_segment`,
+    `INSERT INTO automations (workspace_id, name, definition, trigger_segment_id, trigger_on, keep_while_in_segment, description, reentry)
+     VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8) RETURNING id, name, description, status, trigger_on, keep_while_in_segment, reentry`,
     [
       ctx.workspaceId,
       name,
@@ -4839,10 +4843,13 @@ export const createAutomation: Handler = async (ctx, pool, req) => {
       triggerOn,
       b.keep_while_in_segment ?? null,
       desc.value ?? null,
+      isReentryPolicy(b.reentry) ? b.reentry : 'once',
     ],
   );
   return ok({ automation: rows[0] }, 201);
 };
+
+const REENTRY_ERROR = "reentry must be 'once', 'after_exit' or 'concurrent'";
 
 /** Sentinel: a supplied trigger_segment_id did not resolve in the workspace. */
 const REJECT = Symbol('reject-trigger-segment');
@@ -4874,6 +4881,8 @@ export const updateAutomation: Handler = async (ctx, pool, req) => {
   }
   const desc = parseDescription(b.description);
   if ('error' in desc) return ok({ error: desc.error }, 400);
+  // Re-entry policy: a row field (not drafted) — it takes effect on the next entry.
+  if (b.reentry !== undefined && !isReentryPolicy(b.reentry)) return ok({ error: REENTRY_ERROR }, 400);
   // The segment_entry trigger's segment is a AUTOMATION-ROW field. When the body
   // supplies trigger_segment_id it MUST resolve inside the token's workspace (inv.2)
   // — a foreign id is a 400, never silently stored. Absent → leave the column as-is.
@@ -4896,7 +4905,8 @@ export const updateAutomation: Handler = async (ctx, pool, req) => {
        trigger_on = COALESCE($6, trigger_on),
        keep_while_in_segment = CASE WHEN $7::boolean THEN $8 ELSE keep_while_in_segment END,
        trigger_segment_id = CASE WHEN $9::boolean THEN $10 ELSE trigger_segment_id END,
-       description = CASE WHEN $11::boolean THEN $12 ELSE description END
+       description = CASE WHEN $11::boolean THEN $12 ELSE description END,
+       reentry = COALESCE($13, reentry)
      WHERE id = $5`,
     [
       b.name !== undefined ? String(b.name) : null,
@@ -4911,6 +4921,7 @@ export const updateAutomation: Handler = async (ctx, pool, req) => {
       triggerSegmentId,
       desc.value !== undefined,
       desc.value ?? null,
+      isReentryPolicy(b.reentry) ? b.reentry : null,
     ],
   );
   const { rowCount } = await pool.query(q.text, q.values);
@@ -5851,6 +5862,7 @@ export const listAutomationEnrollments: Handler = async (ctx, pool, req) => {
   // cross-tenant profile can never appear (the FK is intra-workspace, but scope it
   // explicitly — RLS is bypassed by the service role, inv.1).
   const { rows } = await pool.query<{
+    id: string;
     profile_id: string;
     email: string | null;
     phone: string | null;
@@ -5860,9 +5872,10 @@ export const listAutomationEnrollments: Handler = async (ctx, pool, req) => {
     updated_at: string;
     exit_reason: string | null;
     restarts: number;
+    entry: number;
   }>(
-    `SELECT e.profile_id, p.email, p.phone, e.status, e.current_node, e.enrolled_at, e.updated_at,
-            e.exit_reason, e.restarts
+    `SELECT e.id, e.profile_id, p.email, p.phone, e.status, e.current_node, e.enrolled_at, e.updated_at,
+            e.exit_reason, e.restarts, e.entry
      FROM automation_enrollments e
      JOIN profiles p ON p.id = e.profile_id AND p.workspace_id = e.workspace_id
      WHERE e.workspace_id = $1 AND e.automation_id = $2
@@ -5893,23 +5906,30 @@ export const listAutomationEnrollments: Handler = async (ctx, pool, req) => {
  * POST /automations/:id/enrollments/:profileId/remove — take ONE person out of a journey
  * they are still in. Same effect as an exit rule firing: pending sends are cancelled, the
  * enrollment is `exited` with a reason, and the activity feed records it — in one tx.
- * Their enrollment row stays, so the 'once' policy keeps them from re-entering.
+ * Their enrollment row stays, so a 'once' automation keeps them from re-entering.
+ * A person may be in it several times at once (re-entry policy): the body's
+ * `enrollment_id` names which entry; without it, their most recent active one.
  */
 export const removeFromAutomation: Handler = async (ctx, pool, req) => {
   const id = req.params.id!;
   const profileId = req.params.profileId!;
-  const sel = await pool.query<{ id: string; status: string; name: string }>(
-    `SELECT e.id, e.status, a.name FROM automation_enrollments e
+  const b = asObject(req.body);
+  const enrollmentId = typeof b.enrollment_id === 'string' && b.enrollment_id ? b.enrollment_id : null;
+  const sel = await pool.query<{ id: string; status: string; entry: number; name: string }>(
+    `SELECT e.id, e.status, e.entry, a.name FROM automation_enrollments e
        JOIN automations a ON a.id = e.automation_id AND a.workspace_id = e.workspace_id
-      WHERE e.workspace_id = $1 AND e.automation_id = $2 AND e.profile_id = $3`,
-    [ctx.workspaceId, id, profileId],
+      WHERE e.workspace_id = $1 AND e.automation_id = $2 AND e.profile_id = $3
+        AND ($4::uuid IS NULL OR e.id = $4::uuid)
+      ORDER BY (e.status = 'active') DESC, e.entry DESC
+      LIMIT 1`,
+    [ctx.workspaceId, id, profileId, enrollmentId],
   );
   const row = sel.rows[0];
   if (!row) return ok({ error: 'not found' }, 404); // foreign automation/profile (inv.2)
   // Only someone still IN the journey can be taken out; a finished run is history.
   if (row.status !== 'active') return ok({ error: 'This person is no longer in the journey.' }, 409);
   await automationRunnerTx(pool, ctx.workspaceId, [
-    buildCancelPendingAutomationOutbox(ctx.workspaceId, id, profileId, 'removed from automation'),
+    buildCancelPendingAutomationOutbox(ctx.workspaceId, id, profileId, 'removed from automation', row.entry),
     buildExitEnrollment(ctx.workspaceId, row.id, 'Removed manually'),
     buildExitActivityInsert(ctx.workspaceId, profileId, 'exit', `Removed from "${row.name}" by a user`),
   ]);
@@ -6562,13 +6582,19 @@ export const mergeProfiles: Handler = async (ctx, pool, req) => {
       ws,
       secondary,
     ]);
-    // Automation enrollments: UNIQUE(automation_id, profile_id) — move missing, drop rest.
+    // Automation enrollments: move the secondary's entries into automations the lead
+    // was never in (keeping their entry numbers); drop the rest.
     await client.query(
       `INSERT INTO automation_enrollments
-         (workspace_id, automation_id, profile_id, current_node, status, next_run_at, state, enrolled_at, updated_at)
-       SELECT workspace_id, automation_id, $2, current_node, status, next_run_at, state, enrolled_at, now()
-         FROM automation_enrollments WHERE workspace_id = $1 AND profile_id = $3
-       ON CONFLICT (automation_id, profile_id) DO NOTHING`,
+         (workspace_id, automation_id, profile_id, current_node, status, next_run_at, state, enrolled_at, updated_at,
+          entry, restarts)
+       SELECT s.workspace_id, s.automation_id, $2, s.current_node, s.status, s.next_run_at, s.state, s.enrolled_at, now(),
+              s.entry, s.restarts
+         FROM automation_enrollments s
+        WHERE s.workspace_id = $1 AND s.profile_id = $3
+          AND NOT EXISTS (SELECT 1 FROM automation_enrollments l
+                           WHERE l.automation_id = s.automation_id AND l.profile_id = $2)
+       ON CONFLICT (automation_id, profile_id, entry) DO NOTHING`,
       [ws, lead, secondary],
     );
     await client.query('DELETE FROM automation_enrollments WHERE workspace_id = $1 AND profile_id = $2', [

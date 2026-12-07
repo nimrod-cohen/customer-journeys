@@ -31,9 +31,9 @@ export interface ExpressionValueSpec {
 /**
  * A SANDBOXED JS value spec — a snippet of JavaScript evaluated NODE-SIDE ONLY
  * (services/automation-runner/src/js-value.ts, via node:vm in an empty context with
- * NO host globals). `code` may contain {{customer.*}}/{{event.*}} placeholders that
- * are interpolated as SAFE QUOTED literals BEFORE evaluation; `customer`/`event`
- * objects are also in scope inside the sandbox.
+ * NO host globals). `code` may contain {{customer.*}}/{{event.*}}/{{journey.*}}
+ * placeholders that are interpolated as SAFE QUOTED literals BEFORE evaluation;
+ * `customer`/`event`/`journey` objects are also in scope inside the sandbox.
  *
  * IMPORTANT: this module (@cdp/shared) is ISOMORPHIC (used by the web SPA) and so it
  * MUST NOT import node:vm or evaluate 'js'. resolveValueSpec below only handles

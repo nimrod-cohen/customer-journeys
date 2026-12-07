@@ -191,18 +191,27 @@ export function buildExitLatchUpdate(workspaceId: string, enrollmentId: string, 
   };
 }
 
-/** Cancel this enrollment's still-pending automation sends. */
+/**
+ * Cancel still-pending automation sends. With `entry` given, only THAT entry's sends
+ * (a person may be in the automation several times at once — re-entry policy); the
+ * entry is read off the dedupe key (`#e<n>`, absent for entry 0).
+ */
 export function buildCancelPendingAutomationOutbox(
   workspaceId: string,
   automationId: string,
   profileId: string,
   reason: string,
+  entry?: number | null,
 ): SqlStatement {
   if (!workspaceId) throw new Error('buildCancelPendingAutomationOutbox: workspaceId is required');
+  const scoped = entry !== undefined && entry !== null;
   return {
     text: `UPDATE outbox SET status = 'cancelled', last_error = $4
-            WHERE workspace_id = $1 AND automation_id = $2 AND profile_id = $3 AND status = 'pending'`,
-    values: [workspaceId, automationId, profileId, reason],
+            WHERE workspace_id = $1 AND automation_id = $2 AND profile_id = $3 AND status = 'pending'
+              AND ($5::int IS NULL
+                   OR ($5::int = 0 AND coalesce(dedupe_key, '') !~ '#e[0-9]+(:r[0-9]+)?$')
+                   OR ($5::int > 0 AND coalesce(dedupe_key, '') ~ ('#e' || $5::int || '(:r[0-9]+)?$')))`,
+    values: [workspaceId, automationId, profileId, reason, scoped ? entry : null],
   };
 }
 
@@ -233,13 +242,13 @@ export function buildDecisionStatements(
     const why = describeExitRule(decision.rule);
     const name = e.automation_name ? `"${e.automation_name}"` : 'automation';
     if (decision.action === 'exit') {
-      out.push(buildCancelPendingAutomationOutbox(workspaceId, e.automation_id, e.profile_id, `exited automation: ${why}`));
+      out.push(buildCancelPendingAutomationOutbox(workspaceId, e.automation_id, e.profile_id, `exited automation: ${why}`, e.entry));
       out.push(buildExitEnrollment(workspaceId, e.id, `Exit rule: ${why}`));
       out.push(buildExitActivityInsert(workspaceId, e.profile_id, 'exit', `Left ${name} — ${why}`));
     } else {
       const event =
         signal.kind === 'event' ? { type: signal.type, payload: signal.payload, event_id: signal.eventId } : null;
-      out.push(buildCancelPendingAutomationOutbox(workspaceId, e.automation_id, e.profile_id, `automation restarted: ${why}`));
+      out.push(buildCancelPendingAutomationOutbox(workspaceId, e.automation_id, e.profile_id, `automation restarted: ${why}`, e.entry));
       out.push(buildRestartEnrollment(workspaceId, e.id, e.start_node, event, decision.latches));
       out.push(buildExitActivityInsert(workspaceId, e.profile_id, 'restart', `Restarted ${name} — ${why}`));
     }
@@ -264,6 +273,8 @@ export interface ActiveEnrollment {
   readonly automation_name?: string | null;
   readonly profile_id: string;
   readonly restarts: number;
+  /** Which entry of this person (re-entry policy); scopes the outbox cancel. */
+  readonly entry?: number | null;
   readonly start_node: string;
   readonly rules: readonly ExitRule[];
   readonly state: {
@@ -321,6 +332,7 @@ interface ActiveRow {
   automation_name: string | null;
   profile_id: string;
   restarts: number | null;
+  entry: number | null;
   state: ActiveEnrollment['state'];
   definition: unknown;
 }
@@ -332,7 +344,7 @@ export async function loadActiveEnrollmentsWithRules(
   profileId: string,
 ): Promise<ActiveEnrollment[]> {
   const { rows } = await read.query<ActiveRow>(
-    `SELECT e.id, e.automation_id, a.name AS automation_name, e.profile_id, e.restarts, e.state, a.definition
+    `SELECT e.id, e.automation_id, a.name AS automation_name, e.profile_id, e.restarts, e.entry, e.state, a.definition
        FROM automation_enrollments e
        JOIN automations a ON a.id = e.automation_id AND a.workspace_id = e.workspace_id
       WHERE e.workspace_id = $1 AND e.profile_id = $2 AND e.status = 'active'
@@ -351,6 +363,7 @@ export async function loadActiveEnrollmentsWithRules(
       automation_name: r.automation_name,
       profile_id: r.profile_id,
       restarts: r.restarts ?? 0,
+      entry: r.entry ?? 0,
       start_node: def.startNode,
       rules: exitRulesOf(def),
       state: r.state,

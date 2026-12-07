@@ -31,16 +31,26 @@ export interface SqlStatement {
   readonly values: unknown[];
 }
 
-/** The re-enrollment policy for a automation (this phase: 'once' default). */
-export type ReenrollmentPolicy = 'once' | 'always';
+/**
+ * Whether a person may enter an automation again (automations.reentry, per automation):
+ *   'once'       — once ever (default);
+ *   'after_exit' — again, but only when not already in it;
+ *   'concurrent' — again, even while already in it (each entry runs on its own).
+ * 'always' is the legacy spelling of 'concurrent'.
+ */
+export type ReenrollmentPolicy = 'once' | 'after_exit' | 'concurrent' | 'always';
+
+export const REENTRY_POLICIES = ['once', 'after_exit', 'concurrent'] as const;
+export type ReentryPolicy = (typeof REENTRY_POLICIES)[number];
+
+export function isReentryPolicy(v: unknown): v is ReentryPolicy {
+  return typeof v === 'string' && (REENTRY_POLICIES as readonly string[]).includes(v);
+}
 
 /**
- * The systemwide DEFAULT re-enrollment policy for ALL THREE trigger kinds
- * (segment_entry / event / manual). 'once' means a profile already enrolled in a
- * automation is never enrolled again — enforced structurally by the
- * UNIQUE(automation_id, profile_id) + ON CONFLICT DO NOTHING in buildEnrollmentInsert
- * and decided in code by decideReenrollment(hasExisting, 'once'). 'always'
- * (re-entry) remains a forward-compat enum value but is NOT enabled this phase.
+ * The DEFAULT re-entry policy. The policy itself is read from the automation row
+ * INSIDE the enrollment insert (buildEnrollmentInsert), so every trigger kind and
+ * every caller follows it without passing it around.
  */
 export const DEFAULT_REENROLLMENT_POLICY: ReenrollmentPolicy = 'once';
 
@@ -635,17 +645,17 @@ function actionSideEffect(node: ActionNode | WebhookAction): SideEffect | null {
 // ── re-enrollment ─────────────────────────────────────────────────────────────
 
 /**
- * Decide whether a profile may (re)enroll given the policy and whether a row
- * already exists. Default policy is 'once' (the structural UNIQUE + ON CONFLICT
- * DO NOTHING is the real guard; this is the explicit decision). 'always' would
- * allow re-entry — kept for forward-compat but ON CONFLICT keeps 'once' safe
- * regardless.
+ * Decide whether a profile may (re)enter given the policy, whether it has ANY
+ * earlier enrollment, and whether one is still ACTIVE. Mirrors the SQL guard in
+ * buildEnrollmentInsert (which is the real one).
  */
 export function decideReenrollment(
   hasExisting: boolean,
   policy: ReenrollmentPolicy = 'once',
+  hasActive = hasExisting,
 ): boolean {
-  if (policy === 'always') return true;
+  if (policy === 'always' || policy === 'concurrent') return true;
+  if (policy === 'after_exit') return !hasActive;
   return !hasExisting;
 }
 
@@ -958,9 +968,27 @@ function applyPayloadOperator(op: string, actual: unknown, expected: unknown): b
 // ── SqlStatement builders (all workspace-scoped, workspace_id bound at $1) ─────
 
 /**
- * Insert a automation_enrollment at the start node. ON CONFLICT
- * (automation_id, profile_id) DO NOTHING is the structural re-enrollment guard
- * ('once'): a profile already enrolled is not enrolled again. workspace_id at $1.
+ * The re-entry guard shared by both enrollment inserts, read from the automation's
+ * own `reentry` column ($2 = automation id, $3 = profile id): 'once' → no earlier
+ * entry at all; 'after_exit' → no ACTIVE entry; 'concurrent' → always. The new row
+ * takes the next `entry` number; UNIQUE(automation_id, profile_id, entry) + ON
+ * CONFLICT DO NOTHING makes a racing duplicate a no-op.
+ */
+const REENTRY_GUARD = `(CASE a.reentry
+                WHEN 'concurrent' THEN true
+                WHEN 'after_exit' THEN NOT EXISTS (
+                  SELECT 1 FROM automation_enrollments x
+                   WHERE x.automation_id = $2 AND x.profile_id = $3 AND x.status = 'active')
+                ELSE NOT EXISTS (
+                  SELECT 1 FROM automation_enrollments x
+                   WHERE x.automation_id = $2 AND x.profile_id = $3)
+              END)`;
+const NEXT_ENTRY = `(SELECT COALESCE(MAX(x.entry) + 1, 0) FROM automation_enrollments x
+                WHERE x.automation_id = $2 AND x.profile_id = $3)`;
+
+/**
+ * Insert a automation_enrollment at the start node, if the automation's re-entry
+ * policy allows it (see REENTRY_GUARD). workspace_id at $1 — also the automation's.
  */
 export function buildEnrollmentInsert(
   workspaceId: string,
@@ -971,20 +999,20 @@ export function buildEnrollmentInsert(
   if (!workspaceId) throw new Error('buildEnrollmentInsert: workspaceId is required');
   return {
     text: `INSERT INTO automation_enrollments
-             (workspace_id, automation_id, profile_id, current_node, status, next_run_at)
-           VALUES ($1, $2, $3, $4, 'active', now())
-           ON CONFLICT (automation_id, profile_id) DO NOTHING`,
+             (workspace_id, automation_id, profile_id, current_node, status, next_run_at, entry)
+           SELECT $1, $2, $3, $4, 'active', now(), ${NEXT_ENTRY}
+             FROM automations a
+            WHERE a.id = $2 AND a.workspace_id = $1 AND ${REENTRY_GUARD}
+           ON CONFLICT (automation_id, profile_id, entry) DO NOTHING`,
     values: [workspaceId, automationId, profileId, startNode],
   };
 }
 
 /**
  * Insert a automation_enrollment at the start node, ALSO persisting `state` (the
- * trigger event) — used ONLY by the EVENT enrollment path, which has the event in
- * hand. Identical to buildEnrollmentInsert except the state jsonb is written (the
- * segment/manual paths use the plain insert and leave state at the column default
- * '{}'). ON CONFLICT (automation_id, profile_id) DO NOTHING preserves the 'once'
- * re-enrollment guard. workspace_id bound at $1 (THROWS on a falsy workspaceId).
+ * trigger event) — used ONLY by the EVENT enrollment path. Same re-entry guard as
+ * buildEnrollmentInsert, plus: the SAME event never enrolls twice (a replayed
+ * event_id is a no-op even where the policy allows re-entry). workspace_id at $1.
  */
 export function buildEnrollmentInsertWithState(
   workspaceId: string,
@@ -994,12 +1022,19 @@ export function buildEnrollmentInsertWithState(
   state: EnrollmentStateJson,
 ): SqlStatement {
   if (!workspaceId) throw new Error('buildEnrollmentInsertWithState: workspaceId is required');
+  const eventId = state.event?.event_id ?? null;
   return {
     text: `INSERT INTO automation_enrollments
-             (workspace_id, automation_id, profile_id, current_node, status, next_run_at, state)
-           VALUES ($1, $2, $3, $4, 'active', now(), $5::jsonb)
-           ON CONFLICT (automation_id, profile_id) DO NOTHING`,
-    values: [workspaceId, automationId, profileId, startNode, JSON.stringify(state)],
+             (workspace_id, automation_id, profile_id, current_node, status, next_run_at, state, entry)
+           SELECT $1, $2, $3, $4, 'active', now(), $5::jsonb, ${NEXT_ENTRY}
+             FROM automations a
+            WHERE a.id = $2 AND a.workspace_id = $1 AND ${REENTRY_GUARD}
+              AND ($6::text IS NULL OR NOT EXISTS (
+                SELECT 1 FROM automation_enrollments x
+                 WHERE x.automation_id = $2 AND x.profile_id = $3
+                   AND x.state->'event'->>'event_id' = $6::text))
+           ON CONFLICT (automation_id, profile_id, entry) DO NOTHING`,
+    values: [workspaceId, automationId, profileId, startNode, JSON.stringify(state), eventId],
   };
 }
 
@@ -1162,13 +1197,25 @@ export function buildAutomationDedupeKey(
   automationId: string,
   profileId: string,
   nodeId: string,
-  restarts = 0,
+  run: RunId = 0,
 ): string {
-  // A RESTARTED enrollment (exit rules) walks the same nodes again; its run number
-  // joins the key so those sends are new. Run 0 keeps the original key shape, so
-  // every pre-existing row still dedupes exactly as before.
+  // A RESTARTED enrollment (exit rules) walks the same nodes again, and so does a
+  // person's 2nd/3rd ENTRY (re-entry policy, `#e<n>`); both join the key so those sends are
+  // new. Entry 0 / run 0 keep the original key shape, so every pre-existing row
+  // still dedupes exactly as before.
+  const { restarts, entry } = normalizeRunId(run);
   const base = `automation:${automationId}:${profileId}:${nodeId}`;
-  return restarts > 0 ? `${base}:r${restarts}` : base;
+  // '#' cannot be confused with a node id, so an entry's sends can be told apart
+  // (buildCancelPendingAutomationOutbox scopes a cancel to ONE entry by it).
+  return `${base}${entry > 0 ? `#e${entry}` : ''}${restarts > 0 ? `:r${restarts}` : ''}`;
+}
+
+/** Which pass of the journey a side effect belongs to: a restart count, or that plus the entry number. */
+export type RunId = number | { readonly restarts?: number | null | undefined; readonly entry?: number | null | undefined };
+
+export function normalizeRunId(run: RunId): { restarts: number; entry: number } {
+  if (typeof run === 'number') return { restarts: run, entry: 0 };
+  return { restarts: run.restarts ?? 0, entry: run.entry ?? 0 };
 }
 
 /**
@@ -1184,7 +1231,7 @@ export function buildAutomationOutboxInsert(
   templateId: string | null,
   nodeId: string,
   payload: Record<string, unknown> = {},
-  restarts = 0,
+  restarts: RunId = 0,
 ): SqlStatement {
   if (!workspaceId) throw new Error('buildAutomationOutboxInsert: workspaceId is required');
   const dedupeKey = buildAutomationDedupeKey(automationId, profileId, nodeId, restarts);
@@ -1223,7 +1270,7 @@ export function buildWebhookActivityInsert(
   automationId: string,
   nodeId: string,
   outcome: WebhookActivityOutcome | { readonly blocked: true },
-  restarts = 0,
+  restarts: RunId = 0,
 ): SqlStatement {
   if (!workspaceId) throw new Error('buildWebhookActivityInsert: workspaceId is required');
   const dedupeKey = buildAutomationDedupeKey(automationId, profileId, nodeId, restarts);

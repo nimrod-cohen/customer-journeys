@@ -18,6 +18,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.4.1',
+    date: '2026-12-07',
+    changes: [
+      'JavaScript values in "Update profile" and "Set journey variable" steps can now read journey variables — as `journey.x` in the code or as {{journey.x}} — just like customer and event.',
+    ],
+  },
+  {
+    version: '1.4.0',
+    date: '2026-12-07',
+    changes: [
+      'Choose who can enter an automation again (Settings tab): only once ever, again after they\'ve left it, or every time — so someone who rebooks a meeting gets reminders for the new one too.',
+    ],
+  },
+  {
     version: '1.3.2',
     date: '2026-12-05',
     changes: [

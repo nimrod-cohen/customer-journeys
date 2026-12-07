@@ -2,15 +2,15 @@
 // drives automation enrollment: resolve the active automations whose
 // trigger_segment_id matches the changed segment, decide re-enrollment, and
 // insert an enrollment row at the start node — ALL in a workspace-scoped tx
-// (the structural ON CONFLICT (automation_id, profile_id) DO NOTHING is the real
-// 'once' guard, so a retry/double-fire enrolls at most once).
+// (the automation's re-entry policy — once / after_exit / concurrent — is applied
+// inside buildEnrollmentInsert, so a retry/double-fire never enrolls twice by accident).
 //
 // CRITICAL invariants enforced here:
 //   - 'entered' enrolls; 'exited' produces NO enrollment.
 //   - cross-workspace isolation: only automations in the change-log's workspace
 //     are considered, and every write binds workspace_id at $1.
 //
-// Three trigger kinds funnel through buildEnrollmentInsert (re-enrollment 'once'):
+// Three trigger kinds funnel through buildEnrollmentInsert (per-automation re-entry policy):
 //   - segment_entry → enrollFromSegmentChange (wired at processor segment-reeval)
 //   - event         → enrollFromEvent (wired at processor/ingest event landing)
 //   - manual/API    → enrollProfileManually / enrollSegmentSnapshot (the endpoint)

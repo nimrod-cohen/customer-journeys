@@ -44,6 +44,7 @@ import {
   rewriteJourneyLeaves,
   buildAutomationOutboxInsert,
   buildAutomationDedupeKey,
+  type RunId,
   buildSetAttribute,
   buildSetJourney,
   buildWebhookActivityInsert,
@@ -153,6 +154,8 @@ interface EnrollmentRow {
   readonly updated_at: Date | string;
   /** How many times exit rules sent this enrollment back to the start (dedupe run no.). */
   readonly restarts?: number | null;
+  /** Which entry of this person into this automation (0 = first; re-entry policy). */
+  readonly entry?: number | null;
   /** The persisted enrollment state jsonb — carries the trigger event (event.*). */
   readonly state?: {
     event?: { payload?: Record<string, unknown> };
@@ -449,7 +452,7 @@ async function chainTick(
             eff.templateId,
             currentNodeId,
             payload,
-            row.restarts ?? 0,
+            { restarts: row.restarts, entry: row.entry },
           ),
         );
       } else if (eff.kind === 'webhook') {
@@ -584,14 +587,14 @@ async function runEnrollmentInTx(
   const now = deps.now();
   const committed = await withTx(async (tx): Promise<{
     result: RunEnrollmentResult;
-    enqueue: { automationId: string; profileId: string; workspaceId: string; sends: SideEffect[]; restarts?: number } | null;
-    webhooks: { automationId: string; profileId: string; workspaceId: string; list: readonly Extract<SideEffect, { kind: 'webhook' }>[]; restarts?: number } | null;
+    enqueue: { automationId: string; profileId: string; workspaceId: string; sends: SideEffect[]; restarts?: RunId } | null;
+    webhooks: { automationId: string; profileId: string; workspaceId: string; list: readonly Extract<SideEffect, { kind: 'webhook' }>[]; restarts?: RunId } | null;
   }> => {
     // 1. Lock the enrollment row for the whole tick. A concurrent run blocks here
     //    until we commit, then sees the advanced status and skips below.
     const { rows } = await tx.query<EnrollmentRow>(
       `SELECT id, workspace_id, automation_id, profile_id, current_node, status,
-              next_run_at, updated_at::text AS updated_at, state, restarts
+              next_run_at, updated_at::text AS updated_at, state, restarts, entry
        FROM automation_enrollments WHERE id = $1 FOR UPDATE`,
       [enrollmentId],
     );
@@ -694,7 +697,7 @@ async function runEnrollmentInTx(
             profileId: row.profile_id,
             workspaceId,
             sends: [...outcome.sends],
-            restarts: row.restarts ?? 0,
+            restarts: { restarts: row.restarts, entry: row.entry },
           };
     const webhooks =
       b.kind === 'maxSteps' || outcome.webhooks.length === 0
@@ -704,7 +707,7 @@ async function runEnrollmentInTx(
             profileId: row.profile_id,
             workspaceId,
             list: outcome.webhooks,
-            restarts: row.restarts ?? 0,
+            restarts: { restarts: row.restarts, entry: row.entry },
           };
     return { result, enqueue, webhooks };
   });
@@ -753,7 +756,7 @@ async function runEnrollmentLegacy(
   // 1. Load the enrollment row. workspace_id comes FROM the row.
   const { rows } = await deps.reader.query<EnrollmentRow>(
     `SELECT id, workspace_id, automation_id, profile_id, current_node, status,
-            next_run_at, updated_at::text AS updated_at, state, restarts
+            next_run_at, updated_at::text AS updated_at, state, restarts, entry
      FROM automation_enrollments WHERE id = $1`,
     [enrollmentId],
   );
@@ -817,8 +820,8 @@ async function runEnrollmentLegacy(
   }
   // Post-commit side effects (mirror enqueueSends): the webhook HTTP call + the
   // outbox enqueue run AFTER the write tx, never under any lock.
-  await runWebhooks(deps, workspaceId, row.automation_id, row.profile_id, outcome.webhooks, row.restarts ?? 0);
-  await enqueueSends(deps, workspaceId, row.automation_id, row.profile_id, outcome.sends, row.restarts ?? 0);
+  await runWebhooks(deps, workspaceId, row.automation_id, row.profile_id, outcome.webhooks, { restarts: row.restarts, entry: row.entry });
+  await enqueueSends(deps, workspaceId, row.automation_id, row.profile_id, outcome.sends, { restarts: row.restarts, entry: row.entry });
   if (b.kind === 'park') return { result: 'parked', node: b.node, nextRunAt: b.nextRunAt };
   return { result: 'completed', steps: outcome.steps };
 }
@@ -885,7 +888,7 @@ async function runWebhooks(
   automationId: string,
   profileId: string,
   webhooks: readonly Extract<SideEffect, { kind: 'webhook' }>[],
-  restarts = 0,
+  restarts: RunId = 0,
 ): Promise<void> {
   if (webhooks.length === 0) return;
 
@@ -957,7 +960,7 @@ async function enqueueSends(
   automationId: string,
   profileId: string,
   sends: readonly SideEffect[],
-  restarts = 0,
+  restarts: RunId = 0,
 ): Promise<void> {
   const sendEffects = sends.filter(
     (s): s is Extract<SideEffect, { kind: 'send' }> => s.kind === 'send',
