@@ -183,7 +183,7 @@ describe.skipIf(!RUN)('enrollFromEvent (real Postgres)', () => {
     await runStatementsInWorkspaceTx(admin, WS, [
       {
         text: `INSERT INTO automation_enrollments (workspace_id, automation_id, profile_id, current_node, status, next_run_at)
-               VALUES ($1,$2,$3,'trig','active', now()) ON CONFLICT (automation_id, profile_id) DO NOTHING`,
+               VALUES ($1,$2,$3,'trig','active', now()) ON CONFLICT (automation_id, profile_id, entry) DO NOTHING`,
         values: [WS, campId, prof],
       },
     ]);

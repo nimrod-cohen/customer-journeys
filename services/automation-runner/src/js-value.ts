@@ -1,6 +1,7 @@
 // NODE-ONLY sandboxed JS value evaluator for a set_attribute action (§9B,
 // Feature C). A { kind:'js', code } value spec lets a marketer compute an attribute
-// value with a small JS snippet over the recipient `customer` + the trigger `event`.
+// value with a small JS snippet over the recipient `customer`, the trigger `event`
+// and the enrollment's journey variables (`journey`).
 //
 // THIS MODULE IS NODE-ONLY (it imports node:vm) and MUST NOT be imported by the web
 // SPA — the web only needs the JsValueSpec TYPE from @cdp/shared. The runner routes
@@ -27,6 +28,7 @@ import { runSandboxedJs } from '@cdp/shared/js-sandbox';
 import {
   customerMerge,
   eventMerge,
+  journeyMerge,
   expandCustomerToken,
   RESERVED_CUSTOMER_FIELDS,
   type CustomerProfile,
@@ -37,6 +39,8 @@ export interface JsValueContext {
   readonly profile: CustomerProfile;
   /** The trigger-event payload (enrollment.state.event); absent for manual/segment. */
   readonly event?: unknown;
+  /** This enrollment's journey variables (state.journey + any set earlier this tick). */
+  readonly journey?: unknown;
 }
 
 /** Matches a {{ token }} placeholder (whitespace-tolerant, dotted keys). */
@@ -72,8 +76,8 @@ function buildEventObject(event: unknown): Record<string, unknown> {
 }
 
 /** Interpolate {{token}} → JSON.stringify(resolvedStringValue) (a safe quoted literal). */
-function interpolatePlaceholders(code: string, profile: CustomerProfile, event: unknown): string {
-  const merge: Record<string, string> = { ...customerMerge(profile), ...eventMerge(event) };
+function interpolatePlaceholders(code: string, profile: CustomerProfile, event: unknown, journey: unknown): string {
+  const merge: Record<string, string> = { ...customerMerge(profile), ...eventMerge(event), ...journeyMerge(journey) };
   return code.replace(PLACEHOLDER_RE, (_m, key: string) => {
     const value = merge[expandCustomerToken(key)] ?? merge[key] ?? '';
     return JSON.stringify(value); // a QUOTED string literal — injection-inert
@@ -88,8 +92,9 @@ export function evaluateJsValue(code: string, ctx: JsValueContext): string {
   if (typeof code !== 'string') return '';
   // The sandbox itself (empty context, context-native data, timeout, in-context
   // string coercion) is shared with `{{ return … }}` message blocks.
-  return runSandboxedJs(interpolatePlaceholders(code, ctx.profile, ctx.event), {
+  return runSandboxedJs(interpolatePlaceholders(code, ctx.profile, ctx.event, ctx.journey), {
     customer: buildCustomerObject(ctx.profile),
     event: buildEventObject(ctx.event),
+    journey: buildEventObject(ctx.journey), // same shape rule: a plain object, else {}
   });
 }

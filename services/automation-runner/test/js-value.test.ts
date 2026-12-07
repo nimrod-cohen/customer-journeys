@@ -141,3 +141,26 @@ describe('evaluateJsValue — VALID expressions over in-scope customer/event', (
     expect(evaluateJsValue('return JSON.stringify({a:1})', { profile })).toBe('{"a":1}');
   });
 });
+
+describe('evaluateJsValue — journey variables', () => {
+  const journey = { meeting: { id: 'm-7', at: '2026-12-10T09:00:00Z' }, reminders: 2 };
+
+  it('`journey` is a typed object in the sandbox', () => {
+    expect(evaluateJsValue('return journey.reminders + 1', { profile, journey })).toBe('3');
+    expect(evaluateJsValue('return journey.meeting.id', { profile, journey })).toBe('m-7');
+  });
+
+  it('a {{journey.*}} placeholder expands (quoted) before eval', () => {
+    expect(evaluateJsValue('return {{journey.meeting.id}}.toUpperCase()', { profile, journey })).toBe('M-7');
+  });
+
+  it('no journey vars → journey is {} and reads are safe-empty', () => {
+    expect(evaluateJsValue('return journey.nope', { profile })).toBe('');
+    expect(evaluateJsValue('return {{journey.nope}} + "x"', { profile })).toBe('x');
+  });
+
+  it('a journey value cannot inject code through a placeholder', () => {
+    const evil = { x: '");return this.process;("' };
+    expect(evaluateJsValue('return {{journey.x}}', { profile, journey: evil })).toBe('");return this.process;("');
+  });
+});

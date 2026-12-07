@@ -18,11 +18,11 @@ describe('buildEnrollmentInsertWithState — persists state.event on insert', ()
     });
     expect(stmt.text).toMatch(/INSERT INTO automation_enrollments/);
     expect(stmt.text).toMatch(/state/);
-    expect(stmt.text).toMatch(/ON CONFLICT \(automation_id, profile_id\) DO NOTHING/);
+    expect(stmt.text).toMatch(/ON CONFLICT \(automation_id, profile_id, entry\) DO NOTHING/);
     // workspace_id is bound at $1 (tenant-isolation guard parity).
     expect(stmt.values[0]).toBe('w1');
     // The state json carries the event payload (+ type/event_id for provenance).
-    const stateArg = stmt.values[stmt.values.length - 1] as string;
+    const stateArg = stmt.values[4] as string;
     expect(JSON.parse(stateArg)).toEqual({
       event: { type: 'purchase', payload: { amount: 19.99 }, event_id: 'evt-1' },
     });
@@ -34,8 +34,8 @@ describe('buildEnrollmentInsertWithState — persists state.event on insert', ()
 
   it('the legacy buildEnrollmentInsert (no state) is unchanged — no state column written', () => {
     const stmt = buildEnrollmentInsert('w1', 'c1', 'p1', 't');
-    expect(stmt.text).not.toMatch(/state/);
-    expect(stmt.text).toMatch(/ON CONFLICT \(automation_id, profile_id\) DO NOTHING/);
+    expect(stmt.text).not.toMatch(/state\b/);
+    expect(stmt.text).toMatch(/ON CONFLICT \(automation_id, profile_id, entry\) DO NOTHING/);
   });
 });
 

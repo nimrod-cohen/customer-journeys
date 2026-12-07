@@ -1382,7 +1382,7 @@ function UpdateProfileEditor(props: NodeEditorProps & { kind?: 'set_attribute' |
                 />
                 <PlaceholderInsert rowIndex={i} onInsert={insertToken} />
                 <p class="text-xs text-stone-400">
-                  <code>customer</code> and <code>event</code> are in scope; {'{{…}}'} placeholders expand (as quoted literals) before the snippet runs. Return the value to set.
+                  <code>customer</code>, <code>event</code> and <code>journey</code> are in scope; {'{{…}}'} placeholders expand (as quoted literals) before the snippet runs. Return the value to set.
                 </p>
               </>
             )}

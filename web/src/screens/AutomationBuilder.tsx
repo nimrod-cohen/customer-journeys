@@ -56,6 +56,7 @@ import {
 } from '../automations/mutate.js';
 import { NodeEditorBody, nodeEditorTestId, nodeEditorTitle } from '../automations/editors/NodeEditor.js';
 import { ExitRulesEditor } from '../automations/ExitRulesEditor.js';
+import { ReentryPicker, type ReentryPolicy } from '../automations/ReentryPicker.js';
 import type { ExitRuleDsl } from '../automations/exit-rules.js';
 import { canonicalDefinitionJson, UNTITLED_AUTOMATION_NAME } from '@cdp/shared';
 
@@ -99,7 +100,10 @@ interface AutomationVersion {
 
 /** One enrollment in the Journeys tab — a profile that has entered this automation. */
 interface AutomationEnrollment {
+  id?: string;
   profile_id: string;
+  /** Which entry of this person (0 = first); >0 only when re-entry is allowed. */
+  entry?: number;
   email: string | null;
   phone?: string | null;
   status: string;
@@ -434,6 +438,8 @@ export function AutomationDetail({ id }: { id?: string }) {
   const [automations, setAutomations] = useState<AutomationListItem[]>([]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  // Re-entry policy: a row field saved on change (not drafted).
+  const [reentry, setReentry] = useState<ReentryPolicy>('once');
   // The description as last saved, so a blur with no change doesn't re-save.
   const savedDescription = useRef('');
   const savedName = useRef('');
@@ -549,9 +555,11 @@ export function AutomationDetail({ id }: { id?: string }) {
         hasDraft: boolean;
         trigger_segment_id: string | null;
         trigger_on: 'enter' | 'exit' | null;
+        reentry?: ReentryPolicy;
       };
       timezone: string;
     }>(`/automations/${cid}`);
+    setReentry(res.automation.reentry ?? 'once');
     setEditingId(res.automation.id);
     setName(res.automation.name);
     savedName.current = res.automation.name;
@@ -632,13 +640,18 @@ export function AutomationDetail({ id }: { id?: string }) {
     const who = e.email ?? e.phone ?? e.profile_id;
     const okd = await askConfirm({
       title: 'Remove from automation?',
-      message: `${who} will leave this journey now and get none of its remaining messages. They won't re-enter it.`,
+      message:
+        reentry === 'once'
+          ? `${who} will leave this journey now and get none of its remaining messages. They won't re-enter it.`
+          : `${who} will leave this journey now and get none of its remaining messages.`,
       confirmLabel: 'Remove',
       danger: true,
     });
     if (!okd) return;
     try {
-      await api.post(`/automations/${editingId}/enrollments/${e.profile_id}/remove`, {});
+      await api.post(`/automations/${editingId}/enrollments/${e.profile_id}/remove`, {
+        body: e.id ? { enrollment_id: e.id } : {},
+      });
       showToast(`${who} was removed from the automation`, { tone: 'success' });
     } catch (err) {
       showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' });
@@ -818,6 +831,7 @@ export function AutomationDetail({ id }: { id?: string }) {
         description,
         definition,
         trigger_on: to,
+        reentry,
         ...(triggerSeg !== null ? { trigger_segment_id: triggerSeg } : {}),
       },
     });
@@ -844,6 +858,21 @@ export function AutomationDetail({ id }: { id?: string }) {
       savedDescription.current = value;
       await reloadList();
     } catch (err) {
+      showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' });
+    }
+  };
+
+  // Who can enter again — row metadata like the name: saved immediately when the
+  // automation exists, else carried on its first persist.
+  const saveReentry = async (v: ReentryPolicy): Promise<void> => {
+    const prev = reentry;
+    setReentry(v);
+    if (!editingId) return;
+    try {
+      await api.put(`/automations/${editingId}`, { body: { reentry: v } });
+      showToast('Saved');
+    } catch (err) {
+      setReentry(prev);
       showToast((err as { error?: string })?.error ?? String(err), { tone: 'error' });
     }
   };
@@ -1354,7 +1383,12 @@ export function AutomationDetail({ id }: { id?: string }) {
         </div>
       ) : tab === 'settings' ? (
         <Card class="max-w-3xl p-6" data-testid="automation-settings-panel">
-          <h2 class="mb-2 font-bold text-ink-900">Exit rules</h2>
+          <h2 class="mb-1 font-bold text-ink-900">Who can enter again</h2>
+          <p class="mb-3 text-sm text-stone-500">
+            What happens when someone triggers this automation a second time. Applies from the next entry on.
+          </p>
+          <ReentryPicker value={reentry} onChange={saveReentry} />
+          <h2 class="mb-2 mt-6 font-bold text-ink-900">Exit rules</h2>
           <ExitRulesEditor
             rules={exitRules}
             segments={segments}
@@ -1385,7 +1419,7 @@ export function AutomationDetail({ id }: { id?: string }) {
           <ul class="space-y-2">
             {stepPeople.map((e) => (
               <li
-                key={e.profile_id}
+                key={e.id ?? e.profile_id}
                 data-testid="step-person"
                 class="flex items-center gap-3 rounded-xl border border-stone-200 bg-surface px-3 py-2"
               >
@@ -1605,7 +1639,7 @@ function AutomationJourneys({
         <ul class="mt-4 space-y-2">
           {enrollments.map((e) => (
             <li
-              key={e.profile_id}
+              key={e.id ?? e.profile_id}
               data-testid="journey-row"
               class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 rounded-xl border border-stone-200 bg-surface px-4 py-3 sm:grid-cols-[minmax(0,1.4fr)_auto_minmax(0,1fr)_auto_auto_2rem] sm:gap-4"
             >
@@ -1632,6 +1666,7 @@ function AutomationJourneys({
                 data-testid="journey-step"
               >
                 {e.status === 'exited' && e.exit_reason ? e.exit_reason : nodeLabel(e.current_node)}
+                {e.entry ? <span class="ml-2 text-xs text-stone-400">entry #{e.entry + 1}</span> : null}
                 {e.restarts ? <span class="ml-2 text-xs text-stone-400">restarted ×{e.restarts}</span> : null}
               </span>
               {/* Enrolled at. */}
