@@ -131,6 +131,27 @@ describeMaybe('MCP server (real HTTP + Postgres)', () => {
     expect((await automationRow(aid)).status).toBe('draft');
   });
 
+  it('sets who can enter again — only that column, and only valid values', async () => {
+    const r = await tool('create_automation', { name: 'Reminders', definition: GRAPH, reentry: 'after_exit' });
+    expect(r.isError).toBe(false);
+    const aid = (r.data.automation as { id: string }).id;
+    const read = async () =>
+      (await world.pool.query('SELECT reentry, status FROM automations WHERE id = $1', [aid])).rows[0] as { reentry: string; status: string };
+    expect((await read()).reentry).toBe('after_exit');
+    const set = await tool('set_automation_reentry', { automation_id: aid, reentry: 'concurrent' });
+    expect(set.isError).toBe(false);
+    expect(await read()).toEqual({ reentry: 'concurrent', status: 'draft' });
+    expect((await tool('set_automation_reentry', { automation_id: aid, reentry: 'sometimes' })).isError).toBe(true);
+    expect((await tool('set_automation_reentry', { automation_id: aid, reentry: 'once', status: 'active' } as never)).isError).toBe(true);
+    expect(await read()).toEqual({ reentry: 'concurrent', status: 'draft' });
+    // Another workspace's automation is not found.
+    const foreign = await world.pool.query(
+      "INSERT INTO automations (workspace_id, name, definition, status) VALUES ($1,'B',$2::jsonb,'draft') RETURNING id",
+      [WS_B, JSON.stringify(GRAPH)],
+    );
+    expect((await tool('set_automation_reentry', { automation_id: foreign.rows[0].id, reentry: 'concurrent' })).isError).toBe(true);
+  });
+
   it('editing a LIVE automation only ever touches its draft (graph, trigger, and attached email)', async () => {
     const a = await world.pool.query(
       "INSERT INTO automations (workspace_id, name, definition, status, trigger_segment_id) VALUES ($1,'Live',$2::jsonb,'active',$3) RETURNING id",
