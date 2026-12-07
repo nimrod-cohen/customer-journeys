@@ -14,7 +14,7 @@ export function Help() {
     <section data-testid="help">
       <PageHeader
         title="Help"
-        subtitle="How email status, consent, and suppression fit together."
+        subtitle="How automations, the email designer, personalization and email consent work."
       />
 
       <Card class="mb-6 p-6">
@@ -243,11 +243,98 @@ export function Help() {
         </p>
       </Card>
 
+      {/* ── Automations ───────────────────────────────────────────────── */}
+      <Card class="mb-6 p-6" data-testid="help-automations">
+        <h2 class="text-lg font-bold text-ink-950">Automations</h2>
+        <p class="mt-1 text-sm text-stone-600">
+          An automation is a journey: a trigger, then steps (waits, If/else, messages, profile updates, webhooks)
+          until an Exit. You edit a <b>draft</b>; people only ever follow the <b>published</b> version.
+        </p>
+
+        <div class="mt-6 border-l-2 border-brand-300 pl-4" data-testid="help-automations-reentry">
+          <h3 class="font-bold text-ink-900">Who can enter again</h3>
+          <p class="mt-1 text-sm text-stone-600">
+            On the automation&apos;s <b>Settings</b> tab, choose what happens when someone triggers it a second time:
+          </p>
+          <ul class="mt-2 space-y-1.5 text-sm text-stone-700">
+            <li>• <b>Only once, ever</b> (default) — someone who has been through it never enters again.</li>
+            <li>• <b>Again, once they have left it</b> — e.g. a person who cancels and rebooks gets reminders for the new meeting, but is never in it twice at the same time.</li>
+            <li>• <b>Every time, even while already in it</b> — each trigger starts its own run, e.g. one set of reminders per booked meeting.</li>
+          </ul>
+          <p class="mt-2 text-xs text-stone-500">
+            It saves as soon as you pick it and applies from the next entry — no publishing needed. The same event never
+            enters someone twice. Exit rules apply to every run the person is in.
+          </p>
+        </div>
+
+        <div class="mt-6 border-l-2 border-brand-300 pl-4" data-testid="help-automations-publish">
+          <h3 class="font-bold text-ink-900">Drafts, publishing and versions</h3>
+          <ul class="mt-2 space-y-1.5 text-sm text-stone-700">
+            <li>• Every change saves to the draft. While it differs from the published version, a banner says so — click it to see exactly which steps differ, <b>Publish now</b>, or discard the draft.</li>
+            <li>• <b>Save &amp; publish</b> makes the draft live as a new version. You can include people already in the trigger segment, or only new ones.</li>
+            <li>• The <b>History</b> tab lists every published version. Load an old one back into the draft, or rename a version (⋮ → Rename).</li>
+            <li>• A never-published automation can be deleted; a published one can only be archived.</li>
+          </ul>
+        </div>
+
+        <div class="mt-6 border-l-2 border-brand-300 pl-4" data-testid="help-automations-pause">
+          <h3 class="font-bold text-ink-900">Pausing a step</h3>
+          <p class="mt-1 text-sm text-stone-600">
+            A step&apos;s ⋮ menu → <b>Pause</b>: people skip it and carry on to the next step. Pausing an If skips everything
+            inside its branches. Like any edit it takes effect when you publish; to stop the whole automation, pause the
+            automation itself from the list instead.
+          </p>
+        </div>
+
+        <div class="mt-6 border-l-2 border-brand-300 pl-4" data-testid="help-automations-exit">
+          <h3 class="font-bold text-ink-900">Exit rules</h3>
+          <p class="mt-1 text-sm text-stone-600">
+            On the <b>Settings</b> tab, rules take people out of the journey — or back to its start — when something
+            happens: an event (one rule can watch several event types), leaving or entering a segment, or their profile
+            matching a condition. Their pending messages are cancelled. Someone who unsubscribes from everything leaves
+            every automation automatically.
+          </p>
+        </div>
+
+        <div class="mt-6 border-l-2 border-brand-300 pl-4" data-testid="help-automations-people">
+          <h3 class="font-bold text-ink-900">People in a journey</h3>
+          <ul class="mt-2 space-y-1.5 text-sm text-stone-700">
+            <li>• A published automation shows how many people are in it, and each step how many are waiting there. Click a step&apos;s count to see who.</li>
+            <li>• The <b>Journeys</b> tab lists everyone who entered, where they are and why they left early. Click a person to open their profile; ⋮ → <b>Remove from automation</b> takes them out.</li>
+            <li>• An automation with a <b>manual</b> trigger has an <b>Enroll…</b> button for one customer or everyone in a segment; you can also enroll from a profile (⋮ → Enroll in automation…).</li>
+          </ul>
+        </div>
+
+        <div class="mt-6 border-l-2 border-brand-300 pl-4" data-testid="help-automations-test">
+          <h3 class="font-bold text-ink-900">Testing a message step</h3>
+          <p class="mt-1 text-sm text-stone-600">
+            <b>Send test</b> on an email, SMS or WhatsApp step fills the message with a real customer&apos;s details — pick one
+            of the last 10 people the automation would have enrolled — and sends it to the address or phone number you type. Type a comma after each address
+            or phone number to send to several people (up to 10). The unsubscribe link in a test leads to that
+            customer&apos;s page; opening it changes nothing.
+          </p>
+        </div>
+      </Card>
+
+      {/* ── Email designer ────────────────────────────────────────────── */}
+      <Card class="mb-6 p-6" data-testid="help-designer">
+        <h2 class="text-lg font-bold text-ink-950">Email designer</h2>
+        <ul class="mt-3 space-y-1.5 text-sm text-stone-700">
+          <li>• <b>No Save button</b> — every change saves on its own. Undo and the History panel still work after you close and reopen the email.</li>
+          <li>• <b>Template</b> settings set the look of the whole email: font size, <b>line height</b> (e.g. 1.5) and <b>paragraph spacing</b> (px). A text block follows them unless you give it its own.</li>
+          <li>• <b>Theme colors</b> — name your brand colors in Workspace settings → Theme colors; every color picker, including text and highlight, offers them. Picking one copies the color, so changing the theme later never alters sent or saved emails.</li>
+          <li>• <b>Pasting</b> from Word, Google Docs or a web page keeps the words, bold, italics, links and lists, but not the source&apos;s fonts, sizes and spacing.</li>
+          <li>• <b>Reset text styling</b> removes sizes, fonts and colors set inside a text block, so it follows the block and template settings again.</li>
+          <li>• <b>Email components</b> (a tab under Templates) are shared rows such as a footer. Edit one and every email using it — including scheduled broadcasts and automations — gets the change. Unlink it in one email to edit just that copy.</li>
+          <li>• On a colored page background the email itself stays white; the color shows around it, as in the inbox.</li>
+        </ul>
+      </Card>
+
       {/* ── Merge tags reference ───────────────────────────────────────── */}
       <Card class="mb-6 p-6" data-testid="help-merge-tags">
         <h2 class="text-lg font-bold text-ink-950">Personalization tokens <Code>{'{{…}}'}</Code></h2>
         <p class="mt-1 text-sm text-stone-600">
-          Anywhere inside a automation communication (email subject, email body, SMS / WhatsApp body,
+          Anywhere inside an automation message (email subject, email body, SMS / WhatsApp body,
           even a webhook body) you can drop a <Code>{'{{token}}'}</Code> placeholder. At send time
           it's substituted with the recipient's value. Unknown / missing tokens render as the
           empty string — they never leak the literal braces.
@@ -392,6 +479,13 @@ export function Help() {
           <em>same</em> node: set <Code>stage</Code> in the first row, then a second row can use{' '}
           <Code>{'{{customer.stage}}'}</Code> (or <Code>{'{{journey.<key>}}'}</Code> for a journey
           variable) and it already sees it. Use the <Code>▲</Code>/<Code>▼</Code> buttons to reorder.
+        </p>
+
+        <p class="mt-3 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600 ring-1 ring-inset ring-stone-200">
+          <b>JavaScript values.</b> An Update profile / Update journey value can also be a short JavaScript snippet that
+          returns the value, e.g. <Code>return (journey.reminders || 0) + 1</Code>. It reads <Code>customer</Code>,{' '}
+          <Code>event</Code> and <Code>journey</Code> as objects, or as <Code>{'{{…}}'}</Code> tags (inserted as quoted
+          text). If it fails or runs too long, the value is left empty.
         </p>
       </Card>
 

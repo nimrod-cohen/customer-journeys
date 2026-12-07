@@ -216,6 +216,12 @@ export const MCP_TOOLS: readonly Tool[] = [
         definition: obj('The automation definition — see get_authoring_guide.'),
         trigger_segment_id: str('Segment id for a segment_entry trigger.'),
         trigger_on: { type: 'string', enum: ['enter', 'exit'], description: 'Fire on entering (default) or leaving the segment.' },
+        reentry: {
+          type: 'string',
+          enum: ['once', 'after_exit', 'concurrent'],
+          description:
+            "Who can enter again: 'once' (once ever, default), 'after_exit' (again once they have left it), 'concurrent' (every time, even while already in it).",
+        },
       },
       ['name', 'definition'],
     ),
@@ -227,6 +233,7 @@ export const MCP_TOOLS: readonly Tool[] = [
           ...(a.description !== undefined ? { description: a.description } : {}),
           ...(a.trigger_segment_id !== undefined ? { trigger_segment_id: a.trigger_segment_id } : {}),
           ...(a.trigger_on !== undefined ? { trigger_on: a.trigger_on } : {}),
+          ...(a.reentry !== undefined ? { reentry: a.reentry } : {}),
         },
       });
       return { ...r, next_step: 'Draft created. A person must open it in the app and Save & publish to make it live.' };
@@ -276,6 +283,25 @@ export const MCP_TOOLS: readonly Tool[] = [
       if (a.description !== undefined) body.description = a.description;
       if (Object.keys(body).length === 0) throw new ToolError('nothing to change');
       return rt.call('PUT /automations/:id', { params: { id: s(a.automation_id) }, body });
+    },
+  }),
+  write({
+    name: 'set_automation_reentry',
+    title: 'Set who can enter again',
+    description:
+      'Choose whether a person can enter this automation more than once. Unlike graph edits this is NOT a draft: it applies to the next person who triggers the automation, live or not. Confirm with the user before changing a published automation.',
+    inputSchema: args({ automation_id: str('Automation id.'), reentry: {
+          type: 'string',
+          enum: ['once', 'after_exit', 'concurrent'],
+          description:
+            "Who can enter again: 'once' (once ever, default), 'after_exit' (again once they have left it), 'concurrent' (every time, even while already in it).",
+        } }, ['automation_id', 'reentry']),
+    run: async (a, rt) => {
+      // Only `reentry` is forwarded: the same route also accepts a live definition
+      // and a status, which this tool must never reach.
+      const r = await rt.call('PUT /automations/:id', { params: { id: s(a.automation_id) }, body: { reentry: a.reentry } });
+      if (!r.updated) throw new ToolError('automation not found');
+      return { ...r, reentry: a.reentry };
     },
   }),
   write({

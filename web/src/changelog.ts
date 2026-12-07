@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.5.0',
+    date: '2026-12-07',
+    changes: [
+      'AI assistants connected through AI access can now set who can enter an automation again.',
+      'Help now explains automations (re-entry, publishing and versions, pausing steps, exit rules, people in a journey, test sends) and the email designer (theme colors, line height and paragraph spacing, pasting, components).',
+    ],
+  },
+  {
     version: '1.4.1',
     date: '2026-12-07',
     changes: [
