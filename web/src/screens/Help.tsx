@@ -150,6 +150,11 @@ export function Help() {
             • A profile’s <b>Delivery</b> tab shows its deliverability state, suppression, recent
             delivery events and the soft-bounce day count.
           </li>
+          <li>
+            • Its <b>Activity</b> tab is the Activity log for that one person: their events, every
+            message sent or skipped (with the reason), and each delivery report or bounce, newest
+            first and from all time.
+          </li>
         </ul>
       </Card>
 

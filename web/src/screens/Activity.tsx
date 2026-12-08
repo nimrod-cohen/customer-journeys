@@ -125,11 +125,18 @@ function toIso(local: string): string | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 }
 
-export function Activity() {
+/**
+ * The workspace feed, or — given `profileId` — the same feed narrowed to one
+ * person, as the profile page's Activity tab. There it shows ALL time (a person's
+ * history is short, and "what happened to them" rarely means only today) and drops
+ * the header and the Profile column, which would name the same person on every row.
+ */
+export function Activity({ profileId }: { profileId?: string } = {}) {
   const session = useStore(sessionStore);
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
-  // Default the date range to TODAY (computed at mount so it stays current).
-  const [filters, setFilters] = useState<Filters>(() => ({ ...EMPTY_FILTERS, ...todayRange() }));
+  // The workspace feed defaults to TODAY (computed at mount so it stays current).
+  const initialFilters = (): Filters => (profileId ? EMPTY_FILTERS : { ...EMPTY_FILTERS, ...todayRange() });
+  const [filters, setFilters] = useState<Filters>(initialFilters);
   // Master/detail: which row(s) are expanded to show their detail below.
   const [open, setOpen] = useState<Set<number>>(new Set());
   const toggle = (i: number) =>
@@ -153,6 +160,7 @@ export function Activity() {
     if (f.source) query.source = f.source;
     if (f.outcome) query.outcome = f.outcome;
     if (f.type.trim()) query.type = f.type.trim();
+    if (profileId) query.profile_id = profileId;
     const r = await api.get<{ activity: ActivityRow[] }>('/activity', { query });
     setRows(r.activity);
     setOpen(new Set()); // collapse all when the result set changes
@@ -162,7 +170,7 @@ export function Activity() {
   useEffect(() => {
     void load(filters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.workspaceId]);
+  }, [session.workspaceId, profileId]);
 
   // Selected rows (for bulk retry) + rows with a retry IN FLIGHT (locked).
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -233,17 +241,19 @@ export function Activity() {
   const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
   const apply = () => void load(filters);
   const reset = () => {
-    const next = { ...EMPTY_FILTERS, ...todayRange() };
+    const next = initialFilters();
     setFilters(next);
     void load(next);
   };
 
   return (
-    <section data-testid="activity">
-      <PageHeader
-        title="Activity log"
-        subtitle="Everything that happens in this workspace — events, email delivery, and sends."
-      />
+    <section data-testid={profileId ? 'profile-activity' : 'activity'}>
+      {profileId ? null : (
+        <PageHeader
+          title="Activity log"
+          subtitle="Everything that happens in this workspace — events, email delivery, and sends."
+        />
+      )}
 
       <Card class="mb-4 p-4">
         <div class="flex flex-wrap items-end gap-3">
@@ -328,7 +338,7 @@ export function Activity() {
       {rows === null ? (
         <p class="text-sm text-stone-500">Loading…</p>
       ) : rows.length === 0 ? (
-        <EmptyState>No activity matches these filters.</EmptyState>
+        <EmptyState>{profileId ? 'Nothing has happened for this person yet.' : 'No activity matches these filters.'}</EmptyState>
       ) : (
         <Card class="overflow-x-auto">
           <table class="w-full text-sm">
@@ -348,7 +358,7 @@ export function Activity() {
                 <th class="px-4 py-2.5 font-semibold">Source</th>
                 <th class="px-4 py-2.5 font-semibold">Type</th>
                 <th class="px-4 py-2.5 font-semibold">Outcome</th>
-                <th class="px-4 py-2.5 font-semibold">Profile</th>
+                {profileId ? null : <th class="px-4 py-2.5 font-semibold">Profile</th>}
               </tr>
             </thead>
             <tbody class="divide-y divide-stone-100">
@@ -397,6 +407,7 @@ export function Activity() {
                       <td class="px-4 py-2.5">
                         <Badge tone={outcomeTone(r.outcome)}>{r.outcome}</Badge>
                       </td>
+                      {profileId ? null : (
                       <td class="px-4 py-2.5 text-stone-600" onClick={(e: Event) => e.stopPropagation()}>
                         {r.profile_id ? (
                           <button
@@ -411,11 +422,12 @@ export function Activity() {
                           (r.email ?? '—')
                         )}
                       </td>
+                      )}
                     </tr>
                     {expandable && isOpen ? (
                       <tr data-testid="activity-detail-row" class="bg-stone-50/40">
                         <td colSpan={2} />
-                        <td colSpan={5} class="px-4 pb-4 pt-1">
+                        <td colSpan={profileId ? 4 : 5} class="px-4 pb-4 pt-1">
                           {r.context ? <ContextView ctx={r.context} /> : null}
                           {r.detail && !r.context?.failure ? <JsonView value={r.detail} bare /> : null}
                           {r.retryable && r.ref_id ? (

@@ -10,6 +10,7 @@ import { api, sessionStore } from '../store/session.js';
 import { useStore } from '../store/store.js';
 import { navigate } from '../router.js';
 import { ActionMenu, type ActionMenuItem, Badge, Button, Card, EmptyState, Field, Input, Select, Switch, toneFor } from '../ui/kit.js';
+import { Activity } from './Activity.js';
 import { JsonView } from '../ui/JsonView.js';
 import { formatDateTime } from '../ui/datetime.js';
 import { showToast } from '../ui/toast.tsx';
@@ -65,6 +66,7 @@ const ALL_TABS = [
   { id: 'delivery', label: 'Delivery' },
   { id: 'whatsapp', label: 'WhatsApp' },
   { id: 'events', label: 'Events' },
+  { id: 'activity', label: 'Activity' },
   { id: 'segments', label: 'Segments' },
 ] as const;
 type TabId = (typeof ALL_TABS)[number]['id'];
@@ -331,6 +333,8 @@ export function ProfileDetail({ id }: { id: string }) {
         <WhatsAppTab id={id} />
       ) : tab === 'events' ? (
         <EventsTab id={id} key={eventsReloadKey} />
+      ) : tab === 'activity' ? (
+        <Activity profileId={id} />
       ) : (
         <SegmentsTab id={id} />
       )}

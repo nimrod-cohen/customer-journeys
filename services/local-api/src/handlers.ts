@@ -7113,7 +7113,8 @@ export const listProfileSegments: Handler = async (ctx, pool, req) => {
  * subquery is scoped to the token's workspace (workspace_id = $1) IN CODE, so the
  * feed can never include another tenant's activity. Outcome is DERIVED:
  * delivery/open/click + sent = success; bounce/complaint + non-sent = failure;
- * behavioural events = info.
+ * behavioural events = info. `profile_id` narrows it to one person (the profile
+ * page's Activity tab).
  */
 export const listActivity: Handler = async (ctx, pool, req) => {
   const q = req.query;
@@ -7122,6 +7123,9 @@ export const listActivity: Handler = async (ctx, pool, req) => {
   const type = q.type || null;
   const outcome = q.outcome || null;
   const source = q.source || null;
+  // The profile page's Activity tab: one person's rows.
+  const profileId = q.profile_id || null;
+  if (profileId && !UUID_RE.test(profileId)) return ok({ error: 'profile_id must be a uuid' }, 400);
   const { rows } = await pool.query<ActivityQueryRow>(
     `SELECT a.at, a.source, a.type, a.outcome,
             -- A bounce report knows only the message id; the message knows the person.
@@ -7191,6 +7195,10 @@ export const listActivity: Handler = async (ctx, pool, req) => {
           AND ($4::text IS NULL OR u.type = $4)
           AND ($5::text IS NULL OR u.outcome = $5)
           AND ($6::text IS NULL OR u.source = $6)
+          -- A bounce report may name only the message; it reaches the person through it.
+          AND ($7::uuid IS NULL OR u.profile_id = $7 OR (u.profile_id IS NULL AND u.message_ref IS NOT NULL AND EXISTS (
+                SELECT 1 FROM messages_log r
+                 WHERE r.workspace_id = $1 AND r.ses_message_id = u.message_ref AND r.profile_id = $7)))
         ORDER BY u.at DESC
         LIMIT 200
        ) a
@@ -7211,7 +7219,7 @@ export const listActivity: Handler = async (ctx, pool, req) => {
        LEFT JOIN automations au ON au.id = m.automation_id AND au.workspace_id = $1
        LEFT JOIN profiles p ON p.id = coalesce(a.profile_id, m.profile_id) AND p.workspace_id = $1
       ORDER BY a.at DESC`,
-    [ctx.workspaceId, from, to, type, outcome, source],
+    [ctx.workspaceId, from, to, type, outcome, source, profileId],
   );
   return ok({ activity: rows.map(toActivityRow) });
 };
