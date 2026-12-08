@@ -1365,9 +1365,12 @@ export function buildSetJourney(
     p += 2;
   }
   return {
+    // NO `updated_at` here: this runs inside the tick, BEFORE the guarded advance,
+    // which matches on the updated_at the tick read. Bumping it made every advance
+    // after a set_journey match nothing — the vars saved and the person never moved.
+    // The advance stamps updated_at itself.
     text: `UPDATE automation_enrollments
-           SET state = ${expr},
-               updated_at = now()
+           SET state = ${expr}
            WHERE workspace_id = $1 AND id = $2`,
     values,
   };

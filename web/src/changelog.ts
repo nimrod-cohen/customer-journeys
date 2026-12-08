@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.5.1',
+    date: '2026-12-08',
+    changes: [
+      'Fixed: an automation that starts by setting journey values no longer leaves people stuck on its first step, so their waits and reminders now go out.',
+    ],
+  },
+  {
     version: '1.5.0',
     date: '2026-12-07',
     changes: [

@@ -121,11 +121,16 @@ describe.skipIf(!RUN)('set_journey writes + reads enrollment.state.journey (real
     const r1 = await runEnrollment(runnerDeps(), enrollmentId);
     expect(r1.result).toBe('completed');
 
-    const after = await admin.query<{ state: { journey?: Record<string, unknown> } }>(
-      'SELECT state FROM automation_enrollments WHERE workspace_id=$1 AND id=$2',
+    const after = await admin.query<{ state: { journey?: Record<string, unknown> }; status: string; current_node: string }>(
+      'SELECT state, status, current_node FROM automation_enrollments WHERE workspace_id=$1 AND id=$2',
       [WS, enrollmentId],
     );
     expect(after.rows[0]!.state.journey).toEqual({ cohort: 'whales', source: 'automation' });
+    // The enrollment really MOVED: the journey write must not break the advance's
+    // updated_at guard (it did — people sat at the trigger forever, re-ticked
+    // every sweep, while the tick reported success).
+    expect(after.rows[0]!.status).toBe('completed');
+    expect(after.rows[0]!.current_node).toBe('x');
     // The journey var is per-ENROLLMENT — it must NOT leak onto the profile.
     const prof = await admin.query<{ attributes: Record<string, unknown> }>('SELECT attributes FROM profiles WHERE id=$1', [profileId]);
     expect(prof.rows[0]!.attributes.cohort).toBeUndefined();
