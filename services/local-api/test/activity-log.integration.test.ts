@@ -140,6 +140,43 @@ describeMaybe('activity log (real Postgres)', () => {
     const rows = await activity({ type: 'complaint' });
     expect(rows).toHaveLength(0);
   });
+  // The profile's Activity tab: one person's rows only — including a bounce report
+  // that names only the message, which reaches the person through that message.
+  it('filters by profile_id, following a profile-less bounce to its message', async () => {
+    const P_A2 = '0a0b0c04-0000-4000-8000-0000000000c3';
+    await world.pool.query(
+      "INSERT INTO profiles (id, workspace_id, external_id, email) VALUES ($1,$2,'a2','a2@acme.com')",
+      [P_A2, WS_A],
+    );
+    await world.pool.query(
+      "INSERT INTO events (event_id, workspace_id, profile_id, type, occurred_at) VALUES (gen_random_uuid(),$1,$2,'signup','2026-03-01T00:00:00Z')",
+      [WS_A, P_A2],
+    );
+    await world.pool.query(
+      "INSERT INTO messages_log (workspace_id, profile_id, status, ses_message_id, sent_at) VALUES ($1,$2,'sent','msg-p2','2026-03-02T00:00:00Z')",
+      [WS_A, P_A2],
+    );
+    await world.pool.query(
+      "INSERT INTO email_events (workspace_id, ses_message_id, profile_id, type, sub_type, occurred_at) VALUES ($1,'msg-p2',NULL,'bounce','5.7.1','2026-03-02T00:01:00Z')",
+      [WS_A],
+    );
+    try {
+      const rows = await activity({ profile_id: P_A2 });
+      expect(rows.map((r) => `${r.source}:${r.type}`)).toEqual(['email:bounce', 'send:email', 'event:signup']);
+      expect(rows.every((r) => r.email === 'a2@acme.com')).toBe(true);
+      // The other profile's rows are left out.
+      expect((await activity({ profile_id: P_A })).some((r) => r.email === 'a2@acme.com')).toBe(false);
+      // A malformed id is a 400, not a database error.
+      const bad = await call(world.env, 'GET', '/activity', { token: tokA(), query: { profile_id: 'nope' } });
+      expect(bad.status).toBe(400);
+    } finally {
+      await world.pool.query("DELETE FROM email_events WHERE ses_message_id = 'msg-p2'");
+      await world.pool.query("DELETE FROM messages_log WHERE ses_message_id = 'msg-p2'");
+      await world.pool.query('DELETE FROM events WHERE profile_id = $1', [P_A2]);
+      await world.pool.query('DELETE FROM profiles WHERE id = $1', [P_A2]);
+    }
+  });
+
   // A self-hosted bounce report knows only the message id. The feed must still
   // name the person (via the message) and say what failed, in plain words, and
   // which broadcast/automation sent it.

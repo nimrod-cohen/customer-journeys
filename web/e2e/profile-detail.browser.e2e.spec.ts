@@ -58,6 +58,14 @@ test('open a profile, edit it, add an attribute, view events and segments', asyn
   await expect(page.getByTestId('event-row')).toHaveCount(2);
   await expect(page.getByTestId('event-row').first()).toContainText('purchase');
 
+  // Activity tab: the Activity log narrowed to this person — their seeded event
+  // and delivery reports, with no Profile column (it would name them on every row).
+  await page.getByTestId('tab-activity').click();
+  const act = page.getByTestId('profile-activity');
+  await expect(act.getByTestId('activity-row').filter({ hasText: 'purchase' }).first()).toBeVisible();
+  await expect(act.getByTestId('activity-row').filter({ hasText: 'delivery' }).first()).toBeVisible();
+  await expect(act.getByTestId('activity-profile-link')).toHaveCount(0);
+
   // Segments tab: the manual VIPs membership is listed (robust to a1 being in
   // other segments too — other specs may add it to one).
   await page.getByTestId('tab-segments').click();

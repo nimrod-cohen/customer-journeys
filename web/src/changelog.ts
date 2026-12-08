@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.6.0',
+    date: '2026-12-08',
+    changes: [
+      "Each profile now has an Activity tab: everything that happened to that person — their events, every message sent or skipped, and each delivery or bounce — in one timeline, like the Activity log.",
+    ],
+  },
+  {
     version: '1.5.1',
     date: '2026-12-08',
     changes: [
