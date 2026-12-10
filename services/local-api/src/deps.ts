@@ -8,6 +8,7 @@
 // deterministic and never hit AWS.
 import type { Pool } from 'pg';
 import { getPool } from '@cdp/db';
+import type { SndsHttp } from './snds.js';
 import { compileMjml, resolveTransactionalMailer, fetchResendHttpClient } from '@cdp/email';
 import { makeR2Storage, type R2StorageFactory } from './storage.js';
 import type {
@@ -71,6 +72,8 @@ export interface LocalApiDeps {
    * tests assert the exact Resend request WITHOUT the network; defaults to fetch.
    */
   readonly resendHttp: ResendHttpClient;
+  /** Reads Microsoft SNDS feeds. Optional: absent means a real fetch. Tests inject a fake. */
+  readonly sndsHttp?: SndsHttp;
   /**
    * Binary GET used to download inbound WhatsApp media from Meta. Optional: absent,
    * a real fetch-based client is used. Tests inject a fake.

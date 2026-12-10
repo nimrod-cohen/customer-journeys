@@ -181,6 +181,7 @@ import { parseThemeColors } from '@cdp/shared/email-design';
 import { describeDeliveryStatus } from './delivery-status.js';
 import { isPolicyBlock } from '@cdp/service-feedback';
 import { loadMailHealth } from './mail-health.js';
+import { connectSnds, disconnectSnds, fetchSndsHttp, isValidSndsKey, loadMicrosoftHealth, refreshSnds, withMicrosoftHealth } from './snds.js';
 import { findSendStep, parseTestRecipients, testSendMerge, withTestPrefix } from './test-send.js';
 import {
   verifySelfHostedDomain,
@@ -8098,11 +8099,40 @@ export const adminListWorkspaces: Handler = async (ctx, pool) => {
 
 /** GET /admin/mail-health — platform-wide deliverability. Aggregate, and audited. */
 export const adminMailHealth: Handler = async (ctx, pool) => {
-  const health = await loadMailHealth(pool, new Date());
+  const now = new Date();
+  const health = withMicrosoftHealth(await loadMailHealth(pool, now), await loadMicrosoftHealth(pool, now));
   await writeAuditEntry(
     recordCrossTenantAccess(ctx.userId ?? '', null, 'admin.mail_health', { status: health.status }),
   );
   return ok({ health });
+};
+
+/**
+ * PUT /admin/mail-health/snds — connect Microsoft SNDS with its automated-access key.
+ * The key is tried against Microsoft first; one that does not work writes nothing.
+ */
+export const adminConnectSnds: Handler = async (ctx, pool, req, deps) => {
+  const raw = asObject(req.body).access_key;
+  const key = typeof raw === 'string' ? raw.trim() : '';
+  if (!isValidSndsKey(key)) return ok({ error: 'Paste the key from the SNDS "Automated Access" page' }, 400);
+  const r = await connectSnds(pool, key, deps?.sndsHttp ?? fetchSndsHttp);
+  if (!r.ok) return ok({ error: r.error }, 400);
+  await writeAuditEntry(recordCrossTenantAccess(ctx.userId ?? '', null, 'admin.snds_connect', {}));
+  return ok({ connected: true });
+};
+
+/** DELETE /admin/mail-health/snds — forget the key and the data it fetched. */
+export const adminDisconnectSnds: Handler = async (ctx, pool) => {
+  await disconnectSnds(pool);
+  await writeAuditEntry(recordCrossTenantAccess(ctx.userId ?? '', null, 'admin.snds_disconnect', {}));
+  return ok({ connected: false });
+};
+
+/** POST /admin/mail-health/snds/refresh — read SNDS now instead of waiting for the timer. */
+export const adminRefreshSnds: Handler = async (_ctx, pool, _req, deps) => {
+  const connected = await refreshSnds(pool, deps?.sndsHttp ?? fetchSndsHttp);
+  if (!connected) return ok({ error: 'SNDS is not connected' }, 409);
+  return ok({ refreshed: true });
 };
 
 /** GET /admin/workspaces/:id — read ANOTHER workspace (cross-tenant). Audited. */
@@ -9083,4 +9113,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'GET /admin/workspaces': adminListWorkspaces,
   'GET /admin/workspaces/:id': adminGetWorkspace,
   'GET /admin/mail-health': adminMailHealth,
+  'PUT /admin/mail-health/snds': adminConnectSnds,
+  'DELETE /admin/mail-health/snds': adminDisconnectSnds,
+  'POST /admin/mail-health/snds/refresh': adminRefreshSnds,
 };

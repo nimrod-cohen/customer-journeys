@@ -465,6 +465,17 @@ Design and operational detail: `docs/plans/2026-08-04-self-hosted-mail-server-de
   `127.0.0.2` test entry**: Spamhaus refuses shared resolvers (`127.255.255.x`), and
   reading that as clean would hide a listing. A server whose reports stop is an issue,
   never a pass. All verdicts live in `services/local-api/src/mail-health.ts`.
+- **Microsoft SNDS + JMRP live in Mail health** (`services/local-api/src/snds.ts`). SNDS
+  is read with ONE platform-level automated-access key, pasted on the Mail health screen
+  (`PUT /admin/mail-health/snds`), stored encrypted in `snds_config`, and tried against
+  Microsoft BEFORE it is saved; the server re-reads both feeds every
+  `LOCAL_SNDS_SWEEP_MS` (6h) in every role. Its CSV format is loosely documented, so the
+  parsers skip anything they do not recognise rather than throw. **JMRP reports are
+  mailed to the address we registered, not to a VERP address**, so for a COMPLAINT only
+  the token is read from the attached original message's `Return-Path`
+  (`embeddedVerpToken`, base64 parts too) and still signature-checked. Microsoft blanks
+  the recipient, so attribution falls back to the message's primary recipient. A DSN
+  never reads its attachment.
 - **Routes follow health, per provider** (`computeMailRoutes`). The app decides from the
   hourly probes; its answer to Hetzner's report is a list of recipient domains to deliver
   directly, and `services/mail-agent/apply-mail-routes.py` (root, after the unprivileged

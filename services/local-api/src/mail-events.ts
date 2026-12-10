@@ -76,7 +76,8 @@ export async function decideMailEvent(
 
   // The agent may pass X-Original-To separately if it had to read it from the
   // Maildir filename rather than the headers.
-  const token = parsed.verpToken ?? extractVerpToken(mail.originalTo ?? null);
+  const token =
+    parsed.verpToken ?? extractVerpToken(mail.originalTo ?? null) ?? parsed.embeddedVerpToken ?? null;
   if (!token) {
     return none('no VERP token — cannot attribute this report to a message');
   }

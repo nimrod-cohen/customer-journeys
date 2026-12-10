@@ -242,6 +242,9 @@ export const ROUTE_TABLE: Readonly<Record<RouteKey, Capability | null>> = {
   'GET /admin/workspaces': 'view_all_workspaces',
   'GET /admin/workspaces/:id': 'view_all_workspaces',
   'GET /admin/mail-health': 'view_all_workspaces',
+  'PUT /admin/mail-health/snds': 'view_all_workspaces',
+  'DELETE /admin/mail-health/snds': 'view_all_workspaces',
+  'POST /admin/mail-health/snds/refresh': 'view_all_workspaces',
 };
 
 /** Look up the capability for a route key. Throws if the route is unknown. */
