@@ -75,7 +75,7 @@ interface ComplaintRow {
   last_at: string | null;
 }
 interface MicrosoftData {
-  snds: { connected: boolean; last_fetched_at: string | null; last_error: string | null; ips: SndsIpRow[] };
+  snds: { connected: boolean; last_fetched_at: string | null; last_error: string | null; expires_at?: string | null; ips: SndsIpRow[] };
   complaints: ComplaintRow[];
 }
 export interface MailHealthData {
@@ -108,8 +108,8 @@ const LIST_STATUS: Record<ListRow['status'], { tone: Tone; label: string }> = {
 
 const when = (iso: string | null): string => (iso ? new Date(iso).toLocaleString() : 'Never');
 
-const SNDS_URL = 'https://sendersupport.olc.protection.outlook.com/snds/';
-const JMRP_URL = 'https://sendersupport.olc.protection.outlook.com/snds/JMRP.aspx';
+const SNDS_URL = 'https://substrate.office.com/ip-domain-management-snds/SNDS';
+const JMRP_URL = SNDS_URL;
 const FILTER: Record<string, { tone: Tone; label: string }> = {
   GREEN: { tone: 'success', label: 'Green' },
   YELLOW: { tone: 'warn', label: 'Yellow' },
@@ -126,7 +126,7 @@ function MicrosoftCard({ data, onChange }: { data: MicrosoftData; onChange: () =
     try {
       await api.put('/admin/mail-health/snds', { body: { access_key: key.trim() } });
       setKey('');
-      showToast('SNDS connected', { tone: 'success' });
+      showToast(snds.connected ? 'SNDS link replaced' : 'SNDS connected', { tone: 'success' });
       await onChange();
     } catch (e) {
       showToast(errorText(e, 'Could not connect SNDS'), { tone: 'error' });
@@ -177,6 +177,7 @@ function MicrosoftCard({ data, onChange }: { data: MicrosoftData; onChange: () =
         <>
           <p class="mt-1 text-sm text-stone-500">
             Read every 6 hours. Last read: {when(snds.last_fetched_at)}
+            {snds.expires_at ? ` · Link expires ${new Date(snds.expires_at).toLocaleDateString()}` : null}
             {snds.last_error ? <span class="text-rose-600"> · {snds.last_error}</span> : null}
           </p>
           {snds.ips.length === 0 ? (
@@ -212,28 +213,29 @@ function MicrosoftCard({ data, onChange }: { data: MicrosoftData; onChange: () =
           )}
         </>
       ) : (
-        <div data-testid="snds-connect" class="mt-1">
-          <p class="text-sm text-stone-500">
-            Shows each day whether Outlook let our mail through (green), filtered some (yellow) or most (red). Register our
-            server IPs at{' '}
-            <a class="text-brand-600 hover:underline" href={SNDS_URL} target="_blank" rel="noopener noreferrer">
-              Microsoft SNDS
-            </a>
-            , turn on Automated Access, and paste its key here.
-          </p>
-          <div class="mt-2 flex gap-2">
-            <Input
-              data-testid="snds-key"
-              placeholder="SNDS automated access key"
-              value={key}
-              onInput={(e) => setKey((e.target as HTMLInputElement).value)}
-            />
-            <Button data-testid="snds-connect-button" disabled={!key.trim()} onClick={connect}>
-              Connect
-            </Button>
-          </div>
-        </div>
+        <p data-testid="snds-connect" class="mt-1 text-sm text-stone-500">
+          Shows each day whether Outlook let our mail through (green), filtered some (yellow) or most (red). Register our
+          server IPs at{' '}
+          <a class="text-brand-600 hover:underline" href={SNDS_URL} target="_blank" rel="noopener noreferrer">
+            Microsoft SNDS
+          </a>
+          , open Automated Data Access, and paste the "Daily data export" link here.
+        </p>
       )}
+      <div class="mt-2 flex gap-2">
+        <Input
+          data-testid="snds-key"
+          placeholder={snds.connected ? 'Paste a new link when the current one expires' : 'SNDS "Daily data export" link'}
+          value={key}
+          onInput={(e) => setKey((e.target as HTMLInputElement).value)}
+        />
+        <Button data-testid="snds-connect-button" disabled={!key.trim()} onClick={connect}>
+          {snds.connected ? 'Replace' : 'Connect'}
+        </Button>
+      </div>
+      {snds.connected ? (
+        <p class="mt-1 text-xs text-stone-500">Microsoft's links stop working after 30 days. You'll get a warning here 5 days before.</p>
+      ) : null}
 
       <h3 class="mt-5 text-sm font-semibold text-ink-900">Spam complaints, last 7 days</h3>
       <p class="mt-1 text-sm text-stone-500">

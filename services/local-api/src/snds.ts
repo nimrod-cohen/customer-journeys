@@ -16,9 +16,13 @@ import type { Pool } from 'pg';
 import { decryptSecret, encryptSecret } from '@cdp/db';
 import { HETZNER_IP, LINODE_IP, type HealthIssue, type HealthStatus } from './mail-health.js';
 
-const SNDS_BASE = 'https://sendersupport.olc.protection.outlook.com/snds';
-export const SNDS_HELP = 'https://sendersupport.olc.protection.outlook.com/snds/';
-export const JMRP_HELP = 'https://sendersupport.olc.protection.outlook.com/snds/JMRP.aspx';
+// Microsoft moved SNDS here in June 2026; the old sendersupport.olc links stopped working.
+const SNDS_BASE = 'https://substrate.office.com/ip-domain-management-snds/SNDS';
+export const SNDS_HELP = `${SNDS_BASE}`;
+export const JMRP_HELP = `${SNDS_BASE}`;
+/** Automated-access links expire 30 days after they are created, then answer 404. */
+export const KEY_LIFETIME_DAYS = 30;
+const KEY_WARN_DAYS = 5;
 const SERVER_NAMES: Record<string, string> = { [HETZNER_IP]: 'Hetzner', [LINODE_IP]: 'Linode' };
 /** Our servers first, in the order Mail health lists them, then any other IP on the account. */
 const serverOrder = (ip: string) => {
@@ -55,6 +59,8 @@ export interface SndsBlock {
 }
 export interface SndsState {
   readonly connected: boolean;
+  /** When the current link was saved; it stops working KEY_LIFETIME_DAYS later. */
+  readonly key_saved_at?: string | null;
   readonly last_fetched_at: string | null;
   readonly last_error: string | null;
   readonly ip_status: readonly SndsBlock[];
@@ -91,9 +97,29 @@ const int = (s: string | undefined): number | null => {
   return (s ?? '').trim() !== '' && Number.isInteger(n) && n >= 0 ? n : null;
 };
 
-/** The key goes into a URL, so it may only be the GUID-like token SNDS issues. */
+/** The key goes into a URL we build, so it may only be URL-safe token characters. */
 export function isValidSndsKey(key: unknown): key is string {
-  return typeof key === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(key);
+  return typeof key === 'string' && /^[A-Za-z0-9._~-]{8,200}$/.test(key);
+}
+
+/**
+ * The key from what a person pastes: either the key itself or one of the two links
+ * SNDS shows (`…/DataKey?Key=…`, `…/IpStatusKey?Key=…`). Only the key is kept; the
+ * app always builds its own URLs, so a pasted link can never point it elsewhere.
+ */
+export function extractSndsKey(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const s = input.trim();
+  let key = s;
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const params = new URL(s).searchParams;
+      key = params.get('Key') ?? params.get('key') ?? '';
+    } catch {
+      return null;
+    }
+  }
+  return isValidSndsKey(key) ? key : null;
 }
 
 /** `12/8/2026 6:00 PM` (SNDS's US format, UTC) or an ISO time → ISO, else null. */
@@ -115,31 +141,60 @@ export function parseSndsTime(raw: string | undefined): string | null {
   return null;
 }
 
+type DataColumn = 'ip' | 'start' | 'end' | 'rcpt' | 'data' | 'recipients' | 'filter' | 'complaint' | 'traps' | 'helo';
+
+/** The classic column order: IP, activity start, activity end, RCPT, DATA, recipients,
+ *  filter result, complaint rate, trap start, trap end, trap hits, sample HELO, … */
+const DEFAULT_COLUMNS: Record<DataColumn, number> = {
+  ip: 0, start: 1, end: 2, rcpt: 3, data: 4, recipients: 5, filter: 6, complaint: 7, traps: 10, helo: 11,
+};
+
+/** Map a header row's names to columns. Microsoft's 2026 portal may add one; order is not assumed. */
+function columnsFromHeader(cells: readonly string[]): Record<DataColumn, number> | null {
+  const find = (re: RegExp) => cells.findIndex((c) => re.test(c.trim().toLowerCase()));
+  const cols = {
+    ip: find(/^ip/),
+    start: find(/(activity|period).*start|^start/),
+    end: find(/(activity|period).*end|^end/),
+    rcpt: find(/rcpt/),
+    data: find(/data command/),
+    recipients: find(/recipient/),
+    filter: find(/filter/),
+    complaint: find(/complaint/),
+    traps: find(/trap hit|trap count|spam trap/),
+    helo: find(/helo/),
+  };
+  return cols.ip >= 0 && cols.start >= 0 && cols.filter >= 0 ? cols : null;
+}
+
 /**
- * The daily data feed: one comma-separated row per IP, no header. Columns: IP,
- * activity start, activity end, RCPT commands, DATA commands, recipients, filter
- * result, complaint rate, trap period start, trap period end, trap hits, sample
- * HELO, sample MAIL FROM, comments.
+ * The daily data feed: one comma-separated row per IP. A header row, if present,
+ * decides the columns; without one the classic order is used.
  */
 export function parseSndsData(csv: string): SndsDay[] {
   const out: SndsDay[] = [];
+  let cols = DEFAULT_COLUMNS;
   for (const line of (csv ?? '').split(/\r?\n/)) {
     const c = line.split(',');
-    if (c.length < 7 || !IPV4.test((c[0] ?? '').trim())) continue;
-    const start = parseSndsTime(c[1]);
+    if (!IPV4.test((c[cols.ip] ?? '').trim())) {
+      cols = columnsFromHeader(c) ?? cols;
+      continue;
+    }
+    const at = (k: DataColumn) => (cols[k] >= 0 ? c[cols[k]] : undefined);
+    const start = parseSndsTime(at('start'));
     if (!start) continue;
-    const filter = (c[6] ?? '').trim().toUpperCase();
+    const filter = (at('filter') ?? '').trim().toUpperCase();
     out.push({
-      ip: c[0]!.trim(),
+      ip: at('ip')!.trim(),
       activity_start: start,
-      activity_end: parseSndsTime(c[2]),
-      rcpt_commands: int(c[3]),
-      data_commands: int(c[4]),
-      recipients: int(c[5]),
+      activity_end: parseSndsTime(at('end')),
+      rcpt_commands: int(at('rcpt')),
+      data_commands: int(at('data')),
+      recipients: int(at('recipients')),
       filter_result: filter === 'GREEN' || filter === 'YELLOW' || filter === 'RED' ? filter : null,
-      complaint_rate: clip(c[7]),
-      trap_hits: int(c[10]),
-      sample_helo: clip(c[11]),
+      complaint_rate: clip(at('complaint')),
+      trap_hits: int(at('traps')),
+      sample_helo: clip(at('helo')),
     });
   }
   return out;
@@ -179,13 +234,20 @@ export async function fetchSnds(
   key: string,
   http: SndsHttp,
 ): Promise<{ ok: true; days: SndsDay[]; ipStatus: SndsBlock[] } | { ok: false; error: string }> {
-  if (!isValidSndsKey(key)) return { ok: false, error: 'That does not look like an SNDS key' };
+  if (!isValidSndsKey(key)) return { ok: false, error: 'That does not look like an SNDS link or key' };
+  const k = encodeURIComponent(key);
   try {
     const [data, status] = await Promise.all([
-      http(`${SNDS_BASE}/data.aspx?key=${key}`),
-      http(`${SNDS_BASE}/ipStatus.aspx?key=${key}`),
+      http(`${SNDS_BASE}/DataKey?Key=${k}`),
+      http(`${SNDS_BASE}/IpStatusKey?Key=${k}`),
     ]);
     for (const r of [data, status]) {
+      if (r.status === 404) {
+        return {
+          ok: false,
+          error: `Microsoft no longer accepts this link (they expire after ${KEY_LIFETIME_DAYS} days). Create a new one on the SNDS Automated Data Access page and paste it here.`,
+        };
+      }
       if (r.status !== 200) return { ok: false, error: `Microsoft answered HTTP ${r.status}` };
       if (looksLikeHtml(r.text)) return { ok: false, error: 'Microsoft did not accept this key' };
     }
@@ -276,7 +338,28 @@ export function computeMicrosoftHealth(input: {
       };
     });
 
-  if (snds.connected && snds.last_error) {
+  const expiresAt = snds.connected && snds.key_saved_at
+    ? new Date(Date.parse(snds.key_saved_at) + KEY_LIFETIME_DAYS * DAY_MS).toISOString()
+    : null;
+  if (expiresAt) {
+    const daysLeft = Math.ceil((Date.parse(expiresAt) - input.now.getTime()) / DAY_MS);
+    if (daysLeft <= 0) {
+      issues.push({
+        severity: 'warning',
+        title: 'The Microsoft SNDS link has expired',
+        detail: 'Create a new link on the SNDS Automated Data Access page and paste it in Mail health.',
+        help: SNDS_HELP,
+      });
+    } else if (daysLeft <= KEY_WARN_DAYS) {
+      issues.push({
+        severity: 'warning',
+        title: `The Microsoft SNDS link expires in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`,
+        detail: 'Create a new link on the SNDS Automated Data Access page and paste it in Mail health.',
+        help: SNDS_HELP,
+      });
+    }
+  }
+  if (snds.connected && snds.last_error && !(expiresAt && Date.parse(expiresAt) <= input.now.getTime())) {
     issues.push({ severity: 'warning', title: 'Could not read Microsoft SNDS data', detail: snds.last_error, help: SNDS_HELP });
   }
 
@@ -294,7 +377,7 @@ export function computeMicrosoftHealth(input: {
   });
 
   return {
-    snds: { connected: snds.connected, last_fetched_at: snds.last_fetched_at, last_error: snds.last_error, ips: rows },
+    snds: { connected: snds.connected, last_fetched_at: snds.last_fetched_at, last_error: snds.last_error, expires_at: expiresAt, ips: rows },
     complaints: complaintRows,
     issues,
   };
@@ -356,8 +439,8 @@ export async function refreshSnds(pool: Pool, http: SndsHttp): Promise<boolean> 
 }
 
 async function loadSndsState(pool: Pool): Promise<SndsState> {
-  const cfg = await pool.query<{ last_fetched_at: Date | null; last_error: string | null; ip_status: SndsBlock[] }>(
-    `SELECT last_fetched_at, last_error, ip_status FROM snds_config WHERE id = 1`,
+  const cfg = await pool.query<{ last_fetched_at: Date | null; last_error: string | null; ip_status: SndsBlock[]; updated_at: Date }>(
+    `SELECT last_fetched_at, last_error, ip_status, updated_at FROM snds_config WHERE id = 1`,
   );
   const c = cfg.rows[0];
   if (!c) return { connected: false, last_fetched_at: null, last_error: null, ip_status: [], days: [] };
@@ -368,6 +451,7 @@ async function loadSndsState(pool: Pool): Promise<SndsState> {
   );
   return {
     connected: true,
+    key_saved_at: c.updated_at.toISOString(),
     last_fetched_at: c.last_fetched_at?.toISOString() ?? null,
     last_error: c.last_error,
     ip_status: c.ip_status ?? [],

@@ -181,7 +181,7 @@ import { parseThemeColors } from '@cdp/shared/email-design';
 import { describeDeliveryStatus } from './delivery-status.js';
 import { isPolicyBlock } from '@cdp/service-feedback';
 import { loadMailHealth } from './mail-health.js';
-import { connectSnds, disconnectSnds, fetchSndsHttp, isValidSndsKey, loadMicrosoftHealth, refreshSnds, withMicrosoftHealth } from './snds.js';
+import { connectSnds, disconnectSnds, extractSndsKey, fetchSndsHttp, loadMicrosoftHealth, refreshSnds, withMicrosoftHealth } from './snds.js';
 import { findSendStep, parseTestRecipients, testSendMerge, withTestPrefix } from './test-send.js';
 import {
   verifySelfHostedDomain,
@@ -8112,9 +8112,8 @@ export const adminMailHealth: Handler = async (ctx, pool) => {
  * The key is tried against Microsoft first; one that does not work writes nothing.
  */
 export const adminConnectSnds: Handler = async (ctx, pool, req, deps) => {
-  const raw = asObject(req.body).access_key;
-  const key = typeof raw === 'string' ? raw.trim() : '';
-  if (!isValidSndsKey(key)) return ok({ error: 'Paste the key from the SNDS "Automated Access" page' }, 400);
+  const key = extractSndsKey(asObject(req.body).access_key);
+  if (!key) return ok({ error: 'Paste the "Daily data export" link from the SNDS Automated Data Access page' }, 400);
   const r = await connectSnds(pool, key, deps?.sndsHttp ?? fetchSndsHttp);
   if (!r.ok) return ok({ error: r.error }, 400);
   await writeAuditEntry(recordCrossTenantAccess(ctx.userId ?? '', null, 'admin.snds_connect', {}));

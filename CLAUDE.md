@@ -466,6 +466,11 @@ Design and operational detail: `docs/plans/2026-08-04-self-hosted-mail-server-de
   reading that as clean would hide a listing. A server whose reports stop is an issue,
   never a pass. All verdicts live in `services/local-api/src/mail-health.ts`.
 - **Microsoft SNDS + JMRP live in Mail health** (`services/local-api/src/snds.ts`). SNDS
+  moved to `substrate.office.com/ip-domain-management-snds/SNDS` in June 2026 (feeds:
+  `DataKey?Key=` / `IpStatusKey?Key=`), and **its automated-access links EXPIRE after 30
+  days** (then 404): the key's age comes from `snds_config.updated_at`, Mail health warns
+  5 days ahead, and pasting a new link replaces it. Only the key is taken from a pasted
+  link — the app always builds its own URLs. SNDS
   is read with ONE platform-level automated-access key, pasted on the Mail health screen
   (`PUT /admin/mail-health/snds`), stored encrypted in `snds_config`, and tried against
   Microsoft BEFORE it is saved; the server re-reads both feeds every
