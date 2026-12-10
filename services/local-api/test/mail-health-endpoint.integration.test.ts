@@ -100,4 +100,28 @@ describeMaybe('mail health (real Postgres)', () => {
     expect(row.count).toBeGreaterThanOrEqual(1);
     expect(JSON.stringify(h)).not.toContain(EMAIL);
   });
+
+  // Apple refuses only after reading the message (HM08), so its probe says "accepted"
+  // while real mail bounces. The refusals themselves must move Apple off that server.
+  it('moves Apple to Hetzner after real refusals of mail Linode carried', async () => {
+    const hm08 = (minutesAgo: number, id: string) =>
+      pool.query(
+        `INSERT INTO email_events (workspace_id, ses_message_id, profile_id, type, sub_type, raw, occurred_at)
+         VALUES ($1, $2, $3, 'bounce', '5.7.1', $4::jsonb, now() - make_interval(mins => $5))`,
+        [WS, id, PROFILE, JSON.stringify({ recipient: 'someone@icloud.com', diagnostic: '554 5.7.1 [HM08] Message rejected due to local policy' }), minutesAgo],
+      );
+    await hm08(90, 'health-apple-1');
+    await hm08(50, 'health-apple-2');
+    // The hourly report after them: Apple still went through the relay (Linode).
+    await pool.query(`INSERT INTO mail_health_reports (ip, checked_at, report) VALUES ($1, now() - interval '30 minutes', $2::jsonb)`, [
+      HETZNER_IP,
+      JSON.stringify({ ...report(HETZNER_IP, 250, '250 OK'), checked_at: new Date(Date.now() - 30 * 60_000).toISOString(), direct_domains: [] }),
+    ]);
+    await post(report(LINODE_IP, 250, '250 OK'));
+    const body = (await (await post(report(HETZNER_IP, 250, '250 OK'))).json()) as { direct_domains: string[] };
+    expect(body.direct_domains).toEqual(expect.arrayContaining(['icloud.com', 'me.com', 'mac.com']));
+    expect(body.direct_domains).not.toContain('gmail.com');
+    const apple = (await loadMailHealth(pool, new Date())).routes.find((r) => r.provider === 'apple')!;
+    expect(apple.reason).toMatch(/Apple refused 2 real messages from Linode, moving to Hetzner/);
+  });
 });

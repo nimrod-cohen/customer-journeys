@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   computeMailHealth,
   computeMailRoutes,
+  attributeRefusals,
   parseProbeReport,
   redactAddresses,
   HETZNER_IP,
@@ -256,6 +257,87 @@ describe('computeMailRoutes', () => {
     expect(h.routes.find((x) => x.provider === 'microsoft')!.via_ip).toBe(HETZNER_IP);
     expect(server(h, HETZNER_IP).delivering).toBe(true);
     expect(server(h, LINODE_IP).delivering).toBe(true);
+  });
+});
+
+describe('attributeRefusals', () => {
+  const APPLE_DIRECT = ['icloud.com', 'me.com', 'mac.com'];
+  const h = (checked_at: string, direct_domains: string[] = [], relayhost: string | null = '[relay1]:587') => ({ checked_at, relayhost, direct_domains });
+
+  // A report says what was in force when it ran, and the routes change only right
+  // after one, so the FIRST report after a refusal names the server that carried it.
+  it('blames the server the next report says carried that provider', () => {
+    const r = attributeRefusals(
+      [
+        { provider: 'apple', occurred_at: '2026-11-23T10:20:00Z' },
+        { provider: 'apple', occurred_at: '2026-11-23T12:20:00Z' },
+      ],
+      [h('2026-11-23T10:00:00Z'), h('2026-11-23T11:00:00Z'), h('2026-11-23T12:00:00Z', APPLE_DIRECT), h('2026-11-23T13:00:00Z', APPLE_DIRECT)],
+    );
+    expect(r).toEqual(
+      expect.arrayContaining([
+        { provider: 'apple', ip: LINODE_IP, count: 1, last_at: '2026-11-23T10:20:00.000Z' },
+        { provider: 'apple', ip: HETZNER_IP, count: 1, last_at: '2026-11-23T12:20:00.000Z' },
+      ]),
+    );
+  });
+
+  it('counts a server with no relay as carrying everything', () => {
+    const r = attributeRefusals([{ provider: 'google', occurred_at: '2026-11-23T10:20:00Z' }], [h('2026-11-23T11:00:00Z', [], '')]);
+    expect(r).toEqual([{ provider: 'google', ip: HETZNER_IP, count: 1, last_at: '2026-11-23T10:20:00.000Z' }]);
+  });
+
+  it('skips a refusal it cannot place', () => {
+    expect(attributeRefusals([{ provider: 'apple', occurred_at: '2026-11-23T10:20:00Z' }], [])).toEqual([]);
+    // No report yet since it happened: it is counted an hour later instead.
+    expect(attributeRefusals([{ provider: 'apple', occurred_at: '2026-11-23T10:20:00Z' }], [h('2026-11-23T10:00:00Z')])).toEqual([]);
+    // The next report came too late to say what was in force.
+    expect(attributeRefusals([{ provider: 'apple', occurred_at: '2026-11-23T10:20:00Z' }], [h('2026-11-23T15:00:00Z')])).toEqual([]);
+    // A report that does not know its relay says nothing.
+    expect(attributeRefusals([{ provider: 'apple', occurred_at: '2026-11-23T10:20:00Z' }], [h('2026-11-23T11:00:00Z', [], null)])).toEqual([]);
+  });
+});
+
+describe('computeMailRoutes with real refusals', () => {
+  const route = (r: ReturnType<typeof computeMailRoutes>, provider: string) => r.routes.find((x) => x.provider === provider)!;
+  const refusal = (ip: string, count: number, last_at = '2026-11-22T10:00:00.000Z') => ({ provider: 'apple' as const, ip, count, last_at });
+
+  // Apple refuses after reading the message (HM08), which the hourly check never
+  // reaches, so its probe keeps saying "accepted" while real mail bounces.
+  it('moves a provider whose real mail its current server keeps having refused', () => {
+    const r = computeMailRoutes([report(HETZNER_IP), report(LINODE_IP)], NOW, [refusal(LINODE_IP, 3)]);
+    expect(route(r, 'apple')).toMatchObject({ via_ip: LINODE_IP, planned_ip: HETZNER_IP });
+    expect(route(r, 'apple').reason).toMatch(/refused 3 real messages/i);
+    expect(r.direct_domains).toEqual(['icloud.com', 'me.com', 'mac.com']);
+    expect(route(r, 'google').planned_ip).toBe(LINODE_IP);
+  });
+
+  it('does not move on a single refusal', () => {
+    const r = computeMailRoutes([report(HETZNER_IP), report(LINODE_IP)], NOW, [refusal(LINODE_IP, 1)]);
+    expect(route(r, 'apple').planned_ip).toBe(LINODE_IP);
+  });
+
+  it('ignores refusals older than the window', () => {
+    const r = computeMailRoutes([report(HETZNER_IP), report(LINODE_IP)], NOW, [refusal(LINODE_IP, 5, '2026-11-10T10:00:00.000Z')]);
+    expect(route(r, 'apple').planned_ip).toBe(LINODE_IP);
+  });
+
+  // Refusals are tied to the server that sent them, so the old server's refusals
+  // cannot push mail back off the new one.
+  it('stays put once moved, even while the old server is still being refused', () => {
+    const r = computeMailRoutes([report(HETZNER_IP, { direct_domains: ['icloud.com', 'me.com', 'mac.com'] }), report(LINODE_IP)], NOW, [refusal(LINODE_IP, 4)]);
+    expect(route(r, 'apple').planned_ip).toBe(HETZNER_IP);
+  });
+
+  it('holds the route when the other server is refused too', () => {
+    const r = computeMailRoutes([report(HETZNER_IP), report(LINODE_IP)], NOW, [refusal(LINODE_IP, 3), refusal(HETZNER_IP, 2)]);
+    expect(route(r, 'apple').planned_ip).toBe(LINODE_IP);
+    expect(route(r, 'apple').reason).toMatch(/no healthy/i);
+  });
+
+  it('still never moves to a server whose check is not clean', () => {
+    const r = computeMailRoutes([report(HETZNER_IP, { checked_at: '2026-11-23T09:00:00.000Z' }), report(LINODE_IP)], NOW, [refusal(LINODE_IP, 3)]);
+    expect(route(r, 'apple').planned_ip).toBe(LINODE_IP);
   });
 });
 

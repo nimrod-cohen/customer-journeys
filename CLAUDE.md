@@ -488,8 +488,15 @@ Design and operational detail: `docs/plans/2026-08-04-self-hosted-mail-server-de
   shows its current server refused AND the other is fresh, accepted and on no blocklist.
   **It never moves back on recovery** (flipping between IPs hurts both reputations), and
   anything uncertain holds the current route. Routing is by recipient DOMAIN, so company
-  domains hosted on Microsoft 365 or Google Workspace are not covered, and a block visible
-  only after the message body (Apple's HM08) cannot trigger a move.
+  domains hosted on Microsoft 365 or Google Workspace are not covered. **Real refusals
+  move a route too**: a block visible only after the message body (Apple's HM08) never
+  shows in a probe, so `MIN_REFUSALS_TO_MOVE` (2) real 5.7.x refusals of one provider's
+  mail from the current server within the 7-day window count as refused. A bounce does
+  not say which server sent it, so `attributeRefusals` asks the FIRST Hetzner report
+  after it (routes change only right after a report, so that report names what was in
+  force); one more than 2h later, or none yet, means the refusal is skipped, never
+  guessed. Being tied to the sending server is what stops the OLD server's refusals
+  from pushing mail straight back.
 - **The MTA agent is a thin forwarder** (`services/mail-agent/mail-agent.mjs`): read
   Maildir, post raw, delete on 2xx. It parses nothing, so a parser fix is an app deploy
   rather than an ssh session on a mail server.
