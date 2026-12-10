@@ -15,7 +15,7 @@ const csv = (filter: string) =>
   `${HETZNER_IP},12/8/2026 6:00 PM,12/9/2026 6:00 PM,10,10,10,${filter},< 0.1%,,,0,mail.journeys.on-grow.com,,`;
 const microsoft = (filter: string): SndsHttp => async (url) => ({
   status: 200,
-  text: url.includes('ipStatus') ? '' : csv(filter),
+  text: /IpStatusKey/.test(url) ? '' : csv(filter),
 });
 
 describeMaybe('Microsoft SNDS + complaints (real Postgres)', () => {

@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.8.1',
+    date: '2026-12-10',
+    changes: [
+      'Mail health now works with Microsoft’s new SNDS site: paste the “Daily data export” link as it is, and you’ll get a warning 5 days before it expires (Microsoft’s links last 30 days), with a box to paste the new one.',
+    ],
+  },
+  {
     version: '1.8.0',
     date: '2026-12-10',
     changes: [

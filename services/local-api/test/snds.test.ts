@@ -5,6 +5,7 @@ import {
   parseComplaintRate,
   fetchSnds,
   isValidSndsKey,
+  extractSndsKey,
   computeMicrosoftHealth,
   type SndsDay,
 } from '../src/snds.js';
@@ -44,6 +45,13 @@ describe('parseSndsData', () => {
     expect(rows.map((r) => r.ip)).toEqual(['2.28.76.169', '194.195.243.92']);
   });
 
+  it('follows a header row when Microsoft sends one, in any column order', () => {
+    const rows = parseSndsData(
+      'Filter Result,IP Address,Activity Start,Activity End,Message Recipients,Complaint Rate\nRED,2.28.76.169,12/8/2026 6:00 PM,12/9/2026 6:00 PM,50,0.5%',
+    );
+    expect(rows[0]).toMatchObject({ ip: '2.28.76.169', filter_result: 'RED', recipients: 50, complaint_rate: '0.5%', trap_hits: null });
+  });
+
   it('accepts ISO timestamps too', () => {
     const rows = parseSndsData('2.28.76.169,2026-12-08T18:00:00Z,2026-12-09T18:00:00Z,1,1,1,YELLOW,0.2%,,,0,h,,');
     expect(rows[0]).toMatchObject({ activity_start: '2026-12-08T18:00:00.000Z', filter_result: 'YELLOW' });
@@ -77,15 +85,28 @@ describe('isValidSndsKey', () => {
   });
 });
 
+describe('extractSndsKey', () => {
+  it('takes the key out of either link SNDS shows, or a bare key', () => {
+    expect(extractSndsKey(`https://substrate.office.com/ip-domain-management-snds/SNDS/DataKey?Key=${KEY}`)).toBe(KEY);
+    expect(extractSndsKey(` https://substrate.office.com/ip-domain-management-snds/SNDS/IpStatusKey?Key=${KEY} `)).toBe(KEY);
+    expect(extractSndsKey(KEY)).toBe(KEY);
+  });
+  it('refuses a link without a key, or a key that could change the URL', () => {
+    expect(extractSndsKey('https://substrate.office.com/ip-domain-management-snds/SNDS/DataKey')).toBeNull();
+    expect(extractSndsKey('abc/../x?y=1')).toBeNull();
+    expect(extractSndsKey(42)).toBeNull();
+  });
+});
+
 describe('fetchSnds', () => {
   it('calls both SNDS feeds with the key and parses them', async () => {
     const urls: string[] = [];
     const r = await fetchSnds(KEY, async (url) => {
       urls.push(url);
-      return { status: 200, text: url.includes('ipStatus') ? '' : DATA_CSV };
+      return { status: 200, text: /IpStatusKey/.test(url) ? '' : DATA_CSV };
     });
-    expect(urls.some((u) => u.includes('/snds/data.aspx?key=' + KEY))).toBe(true);
-    expect(urls.some((u) => u.includes('/snds/ipStatus.aspx?key=' + KEY))).toBe(true);
+    expect(urls).toContain(`https://substrate.office.com/ip-domain-management-snds/SNDS/DataKey?Key=${KEY}`);
+    expect(urls).toContain(`https://substrate.office.com/ip-domain-management-snds/SNDS/IpStatusKey?Key=${KEY}`);
     expect(r.ok && r.days).toHaveLength(2);
   });
 
@@ -93,6 +114,11 @@ describe('fetchSnds', () => {
     const r = await fetchSnds(KEY, async () => ({ status: 200, text: '<!DOCTYPE html><html>Sign in</html>' }));
     expect(r).toMatchObject({ ok: false });
     expect(!r.ok && r.error).toMatch(/key/i);
+  });
+
+  it('explains a 404 as an expired link', async () => {
+    const r = await fetchSnds(KEY, async () => ({ status: 404, text: '' }));
+    expect(!r.ok && r.error).toMatch(/expire/);
   });
 
   it('reports an HTTP error and never throws on a network failure', async () => {
@@ -157,6 +183,18 @@ describe('computeMicrosoftHealth', () => {
     expect(
       computeMicrosoftHealth({ ...base, snds: { connected: false, last_fetched_at: null, last_error: null, ip_status: [], days: [] } }).issues,
     ).toEqual([]);
+  });
+
+  it('warns when the link is about to expire, and once it has', () => {
+    const soon = computeMicrosoftHealth({ ...base, snds: { ...base.snds, key_saved_at: '2026-11-13T12:00:00Z' } });
+    expect(soon.issues[0]?.title).toMatch(/expires in 3 days/);
+    expect(soon.snds.expires_at).toBe('2026-12-13T12:00:00.000Z');
+    const gone = computeMicrosoftHealth({
+      ...base,
+      snds: { ...base.snds, key_saved_at: '2026-11-01T12:00:00Z', last_error: 'Microsoft no longer accepts this link' },
+    });
+    expect(gone.issues.map((i) => i.title)).toEqual(['The Microsoft SNDS link has expired']);
+    expect(computeMicrosoftHealth({ ...base, snds: { ...base.snds, key_saved_at: '2026-12-01T12:00:00Z' } }).issues).toEqual([]);
   });
 
   it('JMRP complaints over 0.3% of Microsoft sends warn', () => {
