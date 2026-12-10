@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.8.0',
+    date: '2026-12-10',
+    changes: [
+      'Mail health now shows how Microsoft treats our mail: paste the Microsoft SNDS key once and each server’s daily Outlook rating (green, yellow or red), complaint rate and spam-trap hits are read automatically.',
+      'Spam complaints from Microsoft’s JMRP program are now matched to the message they’re about, so the person is unsubscribed automatically, and the weekly complaint count is shown in Mail health.',
+    ],
+  },
+  {
     version: '1.7.0',
     date: '2026-12-10',
     changes: [

@@ -3,7 +3,9 @@
 // the server (`services/local-api/src/mail-health.ts`); this screen only shows it.
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../store/session.js';
-import { Badge, Button, Card, PageHeader } from '../ui/kit.js';
+import { Badge, Button, Card, Input, PageHeader } from '../ui/kit.js';
+import { askConfirm } from '../ui/dialog.js';
+import { showToast } from '../ui/toast.js';
 
 type Tone = 'neutral' | 'success' | 'warn' | 'danger';
 
@@ -53,12 +55,36 @@ interface Rejection {
   last_at: string;
   sample: string | null;
 }
+interface SndsIpRow {
+  ip: string;
+  name: string;
+  day: string | null;
+  recipients: number | null;
+  filter_result: 'GREEN' | 'YELLOW' | 'RED' | null;
+  complaint_rate: string | null;
+  trap_hits: number | null;
+  blocked: boolean;
+  block_reason: string | null;
+}
+interface ComplaintRow {
+  provider: string;
+  label: string;
+  count: number;
+  sent: number;
+  rate: number | null;
+  last_at: string | null;
+}
+interface MicrosoftData {
+  snds: { connected: boolean; last_fetched_at: string | null; last_error: string | null; ips: SndsIpRow[] };
+  complaints: ComplaintRow[];
+}
 export interface MailHealthData {
   status: 'ok' | 'warning' | 'critical';
   issues: Issue[];
   routes?: RouteRow[];
   servers: ServerRow[];
   rejections: Rejection[];
+  microsoft?: MicrosoftData;
   generated_at: string;
 }
 
@@ -81,6 +107,158 @@ const LIST_STATUS: Record<ListRow['status'], { tone: Tone; label: string }> = {
 };
 
 const when = (iso: string | null): string => (iso ? new Date(iso).toLocaleString() : 'Never');
+
+const SNDS_URL = 'https://sendersupport.olc.protection.outlook.com/snds/';
+const JMRP_URL = 'https://sendersupport.olc.protection.outlook.com/snds/JMRP.aspx';
+const FILTER: Record<string, { tone: Tone; label: string }> = {
+  GREEN: { tone: 'success', label: 'Green' },
+  YELLOW: { tone: 'warn', label: 'Yellow' },
+  RED: { tone: 'danger', label: 'Red' },
+};
+const errorText = (e: unknown, fallback: string): string => (e as { error?: string })?.error ?? fallback;
+
+/** Microsoft's own reports: SNDS (daily filtering per IP) and JMRP (spam complaints). */
+function MicrosoftCard({ data, onChange }: { data: MicrosoftData; onChange: () => Promise<void> }) {
+  const [key, setKey] = useState('');
+  const { snds } = data;
+
+  const connect = async (): Promise<void> => {
+    try {
+      await api.put('/admin/mail-health/snds', { body: { access_key: key.trim() } });
+      setKey('');
+      showToast('SNDS connected', { tone: 'success' });
+      await onChange();
+    } catch (e) {
+      showToast(errorText(e, 'Could not connect SNDS'), { tone: 'error' });
+    }
+  };
+  const refresh = async (): Promise<void> => {
+    try {
+      await api.post('/admin/mail-health/snds/refresh', {});
+      await onChange();
+    } catch (e) {
+      showToast(errorText(e, 'Could not read SNDS'), { tone: 'error' });
+    }
+  };
+  const disconnect = async (): Promise<void> => {
+    const sure = await askConfirm({
+      title: 'Disconnect SNDS?',
+      message: 'The key and the data read with it are deleted. You can connect again with the same key.',
+      confirmLabel: 'Disconnect',
+      danger: true,
+    });
+    if (!sure) return;
+    try {
+      await api.del('/admin/mail-health/snds');
+      await onChange();
+    } catch (e) {
+      showToast(errorText(e, 'Could not disconnect SNDS'), { tone: 'error' });
+    }
+  };
+
+  return (
+    <Card data-testid="mail-health-microsoft" class="p-5">
+      <h2 class="text-lg font-semibold text-ink-900">Microsoft (Outlook, Hotmail)</h2>
+
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-semibold text-ink-900">Daily filtering (SNDS)</h3>
+        {snds.connected ? (
+          <span class="flex gap-2">
+            <Button data-testid="snds-refresh" variant="secondary" size="sm" onClick={refresh}>
+              Read now
+            </Button>
+            <Button data-testid="snds-disconnect" variant="secondary" size="sm" onClick={disconnect}>
+              Disconnect
+            </Button>
+          </span>
+        ) : null}
+      </div>
+      {snds.connected ? (
+        <>
+          <p class="mt-1 text-sm text-stone-500">
+            Read every 6 hours. Last read: {when(snds.last_fetched_at)}
+            {snds.last_error ? <span class="text-rose-600"> · {snds.last_error}</span> : null}
+          </p>
+          {snds.ips.length === 0 ? (
+            <p data-testid="snds-no-data" class="mt-2 text-sm text-stone-500">
+              No data yet. Microsoft only reports a day on which an IP sent mail to Outlook.
+            </p>
+          ) : (
+            <ul class="mt-2 divide-y divide-stone-200">
+              {snds.ips.map((r) => (
+                <li data-testid="snds-ip" data-ip={r.ip} key={r.ip} class="py-2">
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-sm text-ink-900">
+                      {r.name}
+                      {r.name !== r.ip ? <span class="ml-2 text-xs text-stone-500">{r.ip}</span> : null}
+                    </span>
+                    <span class="flex items-center gap-2">
+                      {r.blocked ? <Badge tone="danger">Blocked</Badge> : null}
+                      <Badge tone={r.filter_result ? FILTER[r.filter_result]!.tone : 'neutral'}>
+                        {r.filter_result ? FILTER[r.filter_result]!.label : 'No data'}
+                      </Badge>
+                    </span>
+                  </div>
+                  {r.day ? (
+                    <p class="mt-1 text-xs text-stone-500">
+                      Day of {r.day.slice(0, 10)}: {r.recipients ?? 0} recipients · complaint rate {r.complaint_rate ?? 'n/a'} ·{' '}
+                      {r.trap_hits ?? 0} spam trap hits
+                    </p>
+                  ) : null}
+                  {r.block_reason ? <p class="mt-1 text-xs text-stone-500">{r.block_reason}</p> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : (
+        <div data-testid="snds-connect" class="mt-1">
+          <p class="text-sm text-stone-500">
+            Shows each day whether Outlook let our mail through (green), filtered some (yellow) or most (red). Register our
+            server IPs at{' '}
+            <a class="text-brand-600 hover:underline" href={SNDS_URL} target="_blank" rel="noopener noreferrer">
+              Microsoft SNDS
+            </a>
+            , turn on Automated Access, and paste its key here.
+          </p>
+          <div class="mt-2 flex gap-2">
+            <Input
+              data-testid="snds-key"
+              placeholder="SNDS automated access key"
+              value={key}
+              onInput={(e) => setKey((e.target as HTMLInputElement).value)}
+            />
+            <Button data-testid="snds-connect-button" disabled={!key.trim()} onClick={connect}>
+              Connect
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <h3 class="mt-5 text-sm font-semibold text-ink-900">Spam complaints, last 7 days</h3>
+      <p class="mt-1 text-sm text-stone-500">
+        When an Outlook user presses "Junk", Microsoft's{' '}
+        <a class="text-brand-600 hover:underline" href={JMRP_URL} target="_blank" rel="noopener noreferrer">
+          JMRP
+        </a>{' '}
+        reports it to us and that person is unsubscribed automatically.
+      </p>
+      <ul class="mt-2 divide-y divide-stone-200">
+        {data.complaints.map((c) => (
+          <li data-testid="complaints-provider" data-provider={c.provider} key={c.provider} class="py-2">
+            <p class="text-sm text-ink-900">
+              {c.label}: {c.count} complaint{c.count === 1 ? '' : 's'} from {c.sent} email{c.sent === 1 ? '' : 's'} sent
+              {c.rate !== null ? ` (${c.rate}%)` : ''}
+            </p>
+            <p class="mt-1 text-xs text-stone-500">
+              {c.last_at ? `Latest ${when(c.last_at)}` : 'None this week.'}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
 
 function ServerCard({ server }: { server: ServerRow }) {
   return (
@@ -223,6 +401,8 @@ export function MailHealth() {
               <ServerCard key={s.ip} server={s} />
             ))}
           </div>
+
+          {health.microsoft ? <MicrosoftCard data={health.microsoft} onChange={load} /> : null}
 
           <Card class="p-5">
             <h2 class="text-lg font-semibold text-ink-900">Real rejections, last 7 days</h2>

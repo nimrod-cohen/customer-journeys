@@ -2,6 +2,7 @@
 // port (LOCAL_API_PORT, default 8787) over a real pg pool, applying migrations
 // if the DB is fresh so a cold `pnpm dev:api` works against a blank Postgres.
 // The Vite SPA points its apiClient at this origin (or proxies /api to it).
+import { fetchSndsHttp, refreshSnds } from './snds.js';
 import { serve } from '@hono/node-server';
 import { getPool, runPendingMigrations } from '@cdp/db';
 import { createApp } from './app.js';
@@ -58,6 +59,8 @@ const AUTOMATION_SWEEP_MS = Number(process.env.LOCAL_AUTOMATION_SWEEP_MS ?? 30_0
 // server restarting) waits out its backoff and is picked up here. 0 disables it.
 const OUTBOX_SWEEP_MS = Number(process.env.LOCAL_OUTBOX_SWEEP_MS ?? 60_000);
 const WHATSAPP_SWEEP_MS = Number(process.env.LOCAL_WHATSAPP_SWEEP_MS ?? 30_000);
+/** Microsoft updates SNDS about once a day; reading it every 6 hours is plenty. */
+const SNDS_SWEEP_MS = Number(process.env.LOCAL_SNDS_SWEEP_MS ?? 6 * 60 * 60 * 1000);
 
 async function main(): Promise<void> {
   const pool = getPool();
@@ -164,6 +167,22 @@ async function main(): Promise<void> {
     };
     void sweepWhatsApp();
     setInterval(() => void sweepWhatsApp(), WHATSAPP_SWEEP_MS);
+  }
+
+  // Microsoft SNDS: re-read the saved key's feeds. A no-op until a platform admin
+  // connects it; a failure is stored for Mail health to show, never thrown.
+  // Every role may run it: it only upserts the same days.
+  if (RUN_SWEEPS && SNDS_SWEEP_MS > 0) {
+    const sweepSnds = async (): Promise<void> => {
+      try {
+        await refreshSnds(pool, deps.sndsHttp ?? fetchSndsHttp);
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.error('[local-api] snds refresh failed', e);
+      }
+    };
+    void sweepSnds();
+    setInterval(() => void sweepSnds(), SNDS_SWEEP_MS);
   }
 }
 

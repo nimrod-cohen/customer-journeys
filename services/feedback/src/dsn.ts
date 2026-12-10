@@ -35,6 +35,13 @@ export interface ParsedBounceMessage {
   readonly isComplaint: boolean;
   /** Original recipient named by an ARF report, lowercased. */
   readonly complaintRecipient: string | null;
+  /**
+   * For a complaint only: the token in the Return-Path of the ATTACHED original
+   * message. A feedback loop (Microsoft's JMRP, Yahoo's CFL) mails its report to the
+   * address we registered, not to the bounce address, so this is the only place our
+   * token appears. Still unverified here — the caller checks its signature.
+   */
+  readonly embeddedVerpToken?: string | null;
 }
 
 const HEADER_SPLIT = /\r?\n\r?\n/;
@@ -170,10 +177,33 @@ export function parseBounceMessage(raw: string): ParsedBounceMessage {
       dsn: null,
       isComplaint: true,
       complaintRecipient: lc(rcpt?.replace(/^</, '').replace(/>$/, '') ?? null),
+      embeddedVerpToken: findEmbeddedVerpToken(body),
     };
   }
 
   return { verpToken, dsn: parseDeliveryStatus(body), isComplaint: false, complaintRecipient: null };
+}
+
+const RETURN_PATH_TOKEN = /^Return-Path:[ \t]*<?bounce\+([^@\s>]+)@/im;
+/** Base64 parts larger than this are not decoded: an attached message's headers are small. */
+const MAX_DECODED_PART = 512 * 1024;
+
+/**
+ * The VERP token in an attached original message's Return-Path. Reads the body as
+ * sent and, failing that, each base64-encoded MIME part decoded.
+ */
+function findEmbeddedVerpToken(body: string): string | null {
+  const direct = RETURN_PATH_TOKEN.exec(body)?.[1];
+  if (direct) return direct;
+  for (const part of body.split(/\r?\n--[^\r\n]*\r?\n/)) {
+    const { headers, body: partBody } = splitMessage(part);
+    if ((headers['content-transfer-encoding'] ?? '').trim().toLowerCase() !== 'base64') continue;
+    const encoded = partBody.replace(/--[^\r\n]*--\s*$/, '').replace(/\s+/g, '');
+    if (encoded.length === 0 || encoded.length > MAX_DECODED_PART) continue;
+    const token = RETURN_PATH_TOKEN.exec(Buffer.from(encoded, 'base64').toString('utf8'))?.[1];
+    if (token) return token;
+  }
+  return null;
 }
 
 /** Local copy of the VERP local-part parse, kept here so this module stays dependency-free. */

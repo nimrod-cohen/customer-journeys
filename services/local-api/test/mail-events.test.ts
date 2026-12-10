@@ -220,3 +220,62 @@ describe('buildMessageLookup', () => {
     expect(q.text).toMatch(/bcc_addresses/);
   });
 });
+
+// Microsoft's JMRP sends its complaints to the address we registered, not to the
+// bounce address, so the token is in the ATTACHED original message's Return-Path.
+// It also blanks out the recipient, so attribution must come from our own records.
+describe('decideMailEvent with a Microsoft JMRP report', () => {
+  function jmrp(returnPath: string, encode = false): string {
+    const original = [
+      `Return-Path: <${returnPath}>`,
+      'From: Shop <news@shop.example>',
+      'To: <redacted>',
+      'Subject: Sale',
+      '',
+      'Hello',
+    ].join('\r\n');
+    return [
+      'From: staff@hotmail.com',
+      'X-Original-To: jmrp@bounce.journeys.on-grow.com',
+      'Content-Type: multipart/report; report-type=feedback-report; boundary="B"',
+      '',
+      '--B',
+      'Content-Type: message/feedback-report',
+      '',
+      'Feedback-Type: abuse',
+      'User-Agent: Hotmail FBL',
+      '',
+      '--B',
+      'Content-Type: message/rfc822',
+      ...(encode ? ['Content-Transfer-Encoding: base64', '', Buffer.from(original).toString('base64')] : ['', original]),
+      '--B--',
+    ].join('\r\n');
+  }
+
+  it('finds the token in the attached message and suppresses the primary recipient', async () => {
+    const d = await decideMailEvent({ raw: jmrp(verpAddr), originalTo: 'jmrp@bounce.journeys.on-grow.com' }, SECRET, found);
+    expect(d.action).toBe('suppress');
+    expect(d.classified?.category).toBe('complaint');
+    expect(d.messageId).toBe(MSG);
+    expect(d.recipient).toBe('person@example.com');
+  });
+
+  it('reads a base64-encoded attached message', async () => {
+    const d = await decideMailEvent({ raw: jmrp(verpAddr, true) }, SECRET, found);
+    expect(d.messageId).toBe(MSG);
+  });
+
+  it('still refuses a forged token inside the attachment', async () => {
+    const forged = verpReturnPath('bounce.journeys.on-grow.com', 'attacker-secret', MSG);
+    const d = await decideMailEvent({ raw: jmrp(forged) }, SECRET, found);
+    expect(d.action).toBe('ignored');
+  });
+
+  // A bounce's attached original carries our Return-Path too, but a DSN must keep
+  // naming its own envelope: only complaint reports read the attachment.
+  it('does not read the attachment of a bounce', async () => {
+    const raw = bounce('5.1.1', 'failed', 'postmaster@journeys.on-grow.com') + `\nReturn-Path: <${verpAddr}>`;
+    const d = await decideMailEvent({ raw }, SECRET, found);
+    expect(d.action).toBe('ignored');
+  });
+});
