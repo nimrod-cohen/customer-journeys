@@ -32,6 +32,18 @@ const DEFAULT_BODY_WIDTH = 600;
 const DEFAULT_BASE_FONT = 16;
 /** The line height of an email that sets none — what the canvas shows and what is sent. */
 export const DEFAULT_LINE_HEIGHT = 1.5;
+/**
+ * The font every email falls back to: each reader's own system UI font (San
+ * Francisco, Segoe UI, Roboto…), then Helvetica/Arial. All installed fonts, so no
+ * web-font download is needed and every client shows real text — Hebrew included.
+ * Names are unquoted (valid CSS) so the stack survives attribute escaping.
+ */
+export const DEFAULT_EMAIL_FONT_STACK = '-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif';
+
+/** The CSS font-family an email renders in — canvas and sent mail alike. */
+export function emailFontFamily(settings: { readonly fontFamily?: string }): string {
+  return settings.fontFamily ? `${settings.fontFamily}, ${DEFAULT_EMAIL_FONT_STACK}` : DEFAULT_EMAIL_FONT_STACK;
+}
 
 /** Escape a value placed into an MJML/HTML ATTRIBUTE. */
 function esc(value: string): string {
@@ -274,8 +286,9 @@ function headToMjml(settings: DesignSettings): string {
     const fam = settings.fontFamily;
     const href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(fam)}:wght@300;400;500;600;700&display=swap`;
     parts.push(`<mj-font name="${esc(fam)}" href="${esc(href)}" />`);
-    attributeParts.push(`<mj-all font-family="${esc(`${fam}, Helvetica, Arial, sans-serif`)}" />`);
   }
+  // Always set: with no font chosen MJML would fall back to its own Ubuntu stack.
+  attributeParts.push(`<mj-all font-family="${esc(emailFontFamily(settings))}" />`);
   // A block without a size of its own takes the template's base size, as the canvas shows.
   if (settings.baseFontSize) {
     attributeParts.push(`<mj-text font-size="${settings.baseFontSize}px" />`);

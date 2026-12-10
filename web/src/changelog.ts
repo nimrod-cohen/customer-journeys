@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0',
+    date: '2026-12-10',
+    changes: [
+      "Emails with no font chosen now use each reader's own system font (San Francisco on Apple, Segoe UI on Windows, Roboto on Android), with Arial as the fallback. All existing broadcasts, automations and templates pick it up automatically.",
+    ],
+  },
+  {
     version: '1.6.0',
     date: '2026-12-08',
     changes: [

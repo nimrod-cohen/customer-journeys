@@ -153,7 +153,7 @@ describe('designToMjml — props & settings', () => {
     const mjml = designToMjml(design([row([text])], { fontFamily: 'Rubik' }));
     expect(mjml).toContain('<mj-font name="Rubik"');
     expect(mjml).toContain('fonts.googleapis.com');
-    expect(mjml).toContain('font-family="Rubik, Helvetica, Arial, sans-serif"');
+    expect(mjml).toContain('font-family="Rubik, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif"');
     expect(() => compileMjml(mjml)).not.toThrow();
   });
 
