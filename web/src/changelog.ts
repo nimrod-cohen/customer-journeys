@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.9.0',
+    date: '2026-12-10',
+    changes: [
+      'When a provider keeps refusing real emails from one of our mail servers (Apple does this only after reading the message, so the hourly check can’t see it), its mail now moves to the other server automatically, as it already did for blocks the check could see.',
+    ],
+  },
+  {
     version: '1.8.1',
     date: '2026-12-10',
     changes: [

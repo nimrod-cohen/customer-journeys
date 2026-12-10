@@ -56,6 +56,10 @@ const MAX_SMTP_RESULTS = 20;
 const MAX_DNSBL_RESULTS = 60;
 const MAX_REPLY_CHARS = 1000;
 const MAX_DIRECT_DOMAINS = 100;
+/** Real refusals of one provider's mail by one server, within the rejection window, that move its route. */
+const MIN_REFUSALS_TO_MOVE = 2;
+/** The report after a refusal names who carried it only if it ran soon after. */
+const ATTRIBUTION_MAX_GAP_MS = 2 * 60 * 60 * 1000;
 const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 export interface SmtpResult {
@@ -87,6 +91,19 @@ export interface ProviderRejection {
   readonly workspaces: number;
   readonly last_at: string;
   readonly sample: string | null;
+}
+/** Real policy refusals of one provider's mail, sent by one server. */
+export interface ServerRefusal {
+  readonly provider: ProviderId;
+  readonly ip: string;
+  readonly count: number;
+  readonly last_at: string;
+}
+/** What one Hetzner report says about the routes in force when it ran. */
+export interface RouteSnapshot {
+  readonly checked_at: string;
+  readonly relayhost: string | null;
+  readonly direct_domains?: readonly string[];
 }
 export type HealthStatus = 'ok' | 'warning' | 'critical';
 type ProviderStatus = 'ok' | 'blocked' | 'throttled' | 'unreachable' | 'unknown';
@@ -241,19 +258,28 @@ const isFresh = (report: ProbeReport | undefined, now: Date): report is ProbeRep
 /**
  * Which server should carry each provider's mail. A provider moves ONLY when a fresh
  * check shows its current server refused, and the other server is fresh, accepted and
- * on no blocklist. It does not move back when the old server recovers: flipping between
+ * on no blocklist. Real refusals count too: some providers (Apple's HM08) refuse only
+ * after reading the message, which the hourly check never reaches, so
+ * MIN_REFUSALS_TO_MOVE refusals of real mail from the current server within the
+ * window also count as refused. It does not move back when the old server recovers: flipping between
  * IPs hurts the reputation of both. Anything uncertain holds the current route.
  */
-export function computeMailRoutes(reports: readonly ProbeReport[], now: Date) {
+export function computeMailRoutes(reports: readonly ProbeReport[], now: Date, refusals: readonly ServerRefusal[] = []) {
   const byIp = new Map(reports.map((r) => [r.ip, r]));
   const hetzner = byIp.get(HETZNER_IP);
   const known = !!hetzner && hetzner.relayhost !== null;
   const relayed = known && hetzner.relayhost!.trim() !== '';
   const direct = new Set(hetzner?.direct_domains ?? []);
   const statusOn = (ip: string, p: (typeof PROVIDERS)[number]) => providerRow(p, byIp.get(ip)).status;
+  const refusedOn = (ip: string, p: (typeof PROVIDERS)[number]) => {
+    const r = refusals.find((x) => x.provider === p.id && x.ip === ip);
+    const recent = !!r && now.getTime() - Date.parse(r.last_at) <= REJECTION_WINDOW_DAYS * DAY_MS;
+    return recent && r!.count >= MIN_REFUSALS_TO_MOVE ? r!.count : 0;
+  };
   const canCarry = (ip: string, p: (typeof PROVIDERS)[number]) =>
     isFresh(byIp.get(ip), now) &&
     statusOn(ip, p) === 'ok' &&
+    refusedOn(ip, p) === 0 &&
     !BLOCKLISTS.some((l) => blocklistRow(l, ip, reports).status === 'listed');
 
   const routes = PROVIDERS.map((p) => {
@@ -263,12 +289,17 @@ export function computeMailRoutes(reports: readonly ProbeReport[], now: Date) {
     if (!relayed) return { ...base, via_ip: viaIp, planned_ip: viaIp, reason: null };
     const otherIp = viaIp === HETZNER_IP ? LINODE_IP : HETZNER_IP;
     const name = (ip: string) => SERVERS.find((s) => s.ip === ip)!.name;
-    if (!isFresh(byIp.get(viaIp), now) || statusOn(viaIp, p) !== 'blocked') {
+    const probeBlocked = isFresh(byIp.get(viaIp), now) && statusOn(viaIp, p) === 'blocked';
+    const refused = refusedOn(viaIp, p);
+    if (!probeBlocked && !refused) {
       return { ...base, via_ip: viaIp, planned_ip: viaIp, reason: null };
     }
+    const why = probeBlocked
+      ? `${p.label} is blocking ${name(viaIp)}`
+      : `${p.label} refused ${refused} real messages from ${name(viaIp)}`;
     return canCarry(otherIp, p)
-      ? { ...base, via_ip: viaIp, planned_ip: otherIp, reason: `${p.label} is blocking ${name(viaIp)}, moving to ${name(otherIp)}` }
-      : { ...base, via_ip: viaIp, planned_ip: viaIp, reason: `${p.label} is blocking ${name(viaIp)}, and no healthy server is available` };
+      ? { ...base, via_ip: viaIp, planned_ip: otherIp, reason: `${why}, moving to ${name(otherIp)}` }
+      : { ...base, via_ip: viaIp, planned_ip: viaIp, reason: `${why}, and no healthy server is available` };
   });
   const directDomains = relayed
     ? routes.filter((r) => r.planned_ip === HETZNER_IP).flatMap((r) => PROVIDER_DOMAINS[r.provider])
@@ -276,18 +307,54 @@ export function computeMailRoutes(reports: readonly ProbeReport[], now: Date) {
   return { routes, direct_domains: directDomains };
 }
 
+/** The server a Hetzner report says carried this provider's mail, or null when unknown. */
+function carrierAt(snap: RouteSnapshot, provider: ProviderId): string | null {
+  if (snap.relayhost === null) return null;
+  if (snap.relayhost.trim() === '') return HETZNER_IP;
+  const direct = new Set(snap.direct_domains ?? []);
+  return PROVIDER_DOMAINS[provider].some((d) => direct.has(d)) ? HETZNER_IP : LINODE_IP;
+}
+
+/**
+ * Tie each real refusal to the server that sent the message. A bounce does not say,
+ * but Hetzner's hourly report does: it records the routes in force when it ran, and
+ * routes change only right after a report, so the FIRST report after a refusal names
+ * the carrier. Anything it cannot place is skipped, never guessed.
+ */
+export function attributeRefusals(
+  events: readonly { provider: ProviderId; occurred_at: string | Date }[],
+  history: readonly RouteSnapshot[],
+): ServerRefusal[] {
+  const snaps = [...history].sort((a, b) => Date.parse(a.checked_at) - Date.parse(b.checked_at));
+  const out = new Map<string, { provider: ProviderId; ip: string; count: number; last: number }>();
+  for (const e of events) {
+    const at = new Date(e.occurred_at).getTime();
+    const next = snaps.find((s) => Date.parse(s.checked_at) >= at);
+    if (!next || Date.parse(next.checked_at) - at > ATTRIBUTION_MAX_GAP_MS) continue;
+    const ip = carrierAt(next, e.provider);
+    if (!ip) continue;
+    const key = `${e.provider}|${ip}`;
+    const g = out.get(key) ?? { provider: e.provider, ip, count: 0, last: at };
+    g.count += 1;
+    g.last = Math.max(g.last, at);
+    out.set(key, g);
+  }
+  return [...out.values()].map((g) => ({ provider: g.provider, ip: g.ip, count: g.count, last_at: new Date(g.last).toISOString() }));
+}
+
 export function computeMailHealth(input: {
   reports: readonly ProbeReport[];
   rejections: readonly ProviderRejection[];
+  refusals?: readonly ServerRefusal[];
   now: Date;
 }) {
-  const { reports, rejections, now } = input;
+  const { reports, rejections, now, refusals = [] } = input;
   const byIp = new Map(reports.map((r) => [r.ip, r]));
   const relayhost = byIp.get(HETZNER_IP)?.relayhost;
   // Unknown route: treat both as delivering, so a block is never played down.
   const deliveringIp = relayhost === undefined || relayhost === null ? null : relayhost.trim() ? LINODE_IP : HETZNER_IP;
 
-  const { routes } = computeMailRoutes(reports, now);
+  const { routes } = computeMailRoutes(reports, now, refusals);
   const carries = (ip: string, provider: string) => {
     const via = routes.find((r) => r.provider === provider)?.via_ip ?? null;
     return via === null || via === ip;
@@ -412,6 +479,33 @@ async function loadProviderRejections(pool: Pool, now: Date): Promise<ProviderRe
   }));
 }
 
+/** Real refusals in the window, each tied to the server that sent the message. */
+async function loadServerRefusals(pool: Pool, now: Date): Promise<ServerRefusal[]> {
+  const since = new Date(now.getTime() - REJECTION_WINDOW_DAYS * DAY_MS);
+  const { rows } = await pool.query<{ occurred_at: Date; sub_type: string; diagnostic: string | null; domain: string | null }>(
+    `SELECT e.occurred_at, e.sub_type, e.raw->>'diagnostic' AS diagnostic,
+            lower(split_part(COALESCE(e.raw->>'recipient', p.email::text, mp.email::text), '@', 2)) AS domain
+       FROM email_events e
+       LEFT JOIN profiles p ON p.id = e.profile_id AND p.workspace_id = e.workspace_id
+       LEFT JOIN messages_log m ON m.ses_message_id = e.ses_message_id AND m.workspace_id = e.workspace_id
+       LEFT JOIN profiles mp ON mp.id = m.profile_id AND mp.workspace_id = m.workspace_id
+      WHERE e.type = 'bounce' AND e.sub_type LIKE '5.7.%' AND e.occurred_at >= $1
+      ORDER BY e.occurred_at DESC
+      LIMIT 2000`,
+    [since.toISOString()],
+  );
+  const events = rows.flatMap((r) => {
+    const provider = providerOfDomain(r.domain);
+    return provider && isPolicyBlock(r.sub_type, r.diagnostic) ? [{ provider, occurred_at: r.occurred_at }] : [];
+  });
+  if (!events.length) return [];
+  const history = await pool.query<{ report: ProbeReport }>(
+    `SELECT report FROM mail_health_reports WHERE ip = $1 AND checked_at >= $2 ORDER BY checked_at`,
+    [HETZNER_IP, since.toISOString()],
+  );
+  return attributeRefusals(events, history.rows.map((r) => r.report));
+}
+
 async function latestReports(pool: Pool): Promise<ProbeReport[]> {
   const { rows } = await pool.query<{ report: ProbeReport }>(
     `SELECT DISTINCT ON (ip) report FROM mail_health_reports ORDER BY ip, checked_at DESC`,
@@ -421,11 +515,12 @@ async function latestReports(pool: Pool): Promise<ProbeReport[]> {
 
 /** The domains Hetzner should deliver itself, or null when there is no safe plan. */
 export async function loadDirectDomains(pool: Pool, now: Date): Promise<string[] | null> {
-  return computeMailRoutes(await latestReports(pool), now).direct_domains;
+  return computeMailRoutes(await latestReports(pool), now, await loadServerRefusals(pool, now)).direct_domains;
 }
 
 export async function loadMailHealth(pool: Pool, now: Date) {
   const reports = await latestReports(pool);
   const rejections = await loadProviderRejections(pool, now);
-  return computeMailHealth({ reports, rejections, now });
+  const refusals = await loadServerRefusals(pool, now);
+  return computeMailHealth({ reports, rejections, refusals, now });
 }
