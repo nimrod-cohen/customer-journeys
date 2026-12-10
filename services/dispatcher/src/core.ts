@@ -331,7 +331,7 @@ export function ensureUnsubscribeFooter(html: string): string {
   if (/\{\{\s*unsubscribe(_url)?\s*\}\}/i.test(html)) return html; // design already carries the token
   if (/(manage-subscription|\/unsubscribe\?)/i.test(html)) return html; // already a rendered link
   const footer =
-    `<div style="text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:12px;` +
+    `<div style="text-align:center;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12px;` +
     `line-height:1.6;color:#8a8a8a;padding:24px 16px;">{{unsubscribe}}</div>`;
   const bodyClose = html.toLowerCase().lastIndexOf('</body>');
   return bodyClose >= 0 ? `${html.slice(0, bodyClose)}${footer}${html.slice(bodyClose)}` : `${html}${footer}`;

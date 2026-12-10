@@ -3,7 +3,7 @@
 // background, rows as drop targets, HTML5 drag-and-drop from the toolbox plus
 // Delete-key removal. Direction (RTL) applies to the whole canvas body.
 import { useEffect, useRef, useCallback } from 'preact/hooks';
-import { DEFAULT_LINE_HEIGHT } from '@cdp/shared/email-design';
+import { DEFAULT_LINE_HEIGHT, emailFontFamily } from '@cdp/shared/email-design';
 import type { JSX } from 'preact';
 import {
   rows,
@@ -66,7 +66,7 @@ export function Canvas(): JSX.Element {
     margin: '0 auto',
     backgroundColor: '#ffffff',
   };
-  if (st.fontFamily) bodyStyle.fontFamily = `${st.fontFamily}, Helvetica, Arial, sans-serif`;
+  bodyStyle.fontFamily = emailFontFamily(st);
   bodyStyle.fontSize = `${st.baseFontSize ?? MJML_DEFAULT_FONT_PX}px`;
   bodyStyle.lineHeight = String(st.lineHeight || DEFAULT_LINE_HEIGHT);
   const pGap = typeof st.paragraphSpacing === 'number' ? st.paragraphSpacing : null;

@@ -8,6 +8,7 @@ import { createApp } from './app.js';
 import { makeLocalDeps } from './deps.js';
 import { sweepDueScheduledBroadcasts, sweepDueAutomationEnrollments, sweepDueOutbox } from './handlers.js';
 import { sweepWhatsAppInbox, sweepWhatsAppMedia } from './whatsapp-inbound.js';
+import { recompileStaleEmailDesigns } from './email-recompile.js';
 
 const PORT = Number(process.env.PORT ?? process.env.LOCAL_API_PORT ?? 8787);
 // Process role (production runs a `web` service — HTTP, no sweeps — plus ONE
@@ -77,6 +78,16 @@ async function main(): Promise<void> {
   );
 
   const deps = makeLocalDeps(pool);
+  // Bring saved emails in line with the current renderer (e.g. a new default font).
+  // Best-effort: a failure here must never block boot.
+  try {
+    const n = await recompileStaleEmailDesigns(pool, deps.compileMjml);
+    // eslint-disable-next-line no-console
+    if (n) console.log(`[local-api] re-rendered ${n} saved email(s) with the current renderer`);
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[local-api] email re-render on boot failed', e);
+  }
   const app = createApp({ pool, deps, ...(WEB_DIST_DIR ? { webDistDir: WEB_DIST_DIR } : {}) });
   serve({ fetch: app.fetch, port: PORT });
   // eslint-disable-next-line no-console

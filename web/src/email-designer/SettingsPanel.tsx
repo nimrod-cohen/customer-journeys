@@ -13,7 +13,7 @@ import { settings, updateSettings } from './state.js';
 
 /** Curated Google fonts (all load via mj-font); Hebrew-capable ones marked. */
 const FONTS: ReadonlyArray<readonly [string, string]> = [
-  ['', 'Default (Ubuntu/Helvetica)'],
+  ['', 'Default (system font)'],
   ['Rubik', 'Rubik (עברית)'],
   ['Heebo', 'Heebo (עברית)'],
   ['Assistant', 'Assistant (עברית)'],
