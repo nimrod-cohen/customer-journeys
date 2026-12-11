@@ -137,6 +137,20 @@ describeMaybe('company users: scope + set password (real Postgres)', () => {
     expect(await hashOf(OUTSIDER)).toBeNull();
   });
 
+  it('refuses someone who also belongs to another company — an owner could add them, then take the account over', async () => {
+    await world.pool.query("INSERT INTO company_users (company_id, user_id, role) VALUES ($1,$2,'marketer')", [CO, OUTSIDER]);
+    try {
+      const r = await call(world.env, 'PUT', pwUrl(OUTSIDER), {
+        token: tokenFor(OWNER, WS),
+        body: { password: 'long-enough-pw' },
+      });
+      expect(r.status).toBe(403);
+      expect(await hashOf(OUTSIDER)).toBeNull();
+    } finally {
+      await world.pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [CO, OUTSIDER]);
+    }
+  });
+
   it("never sets a platform admin's password", async () => {
     const r = await call(world.env, 'PUT', pwUrl(OTHER_ADMIN), {
       token: tokenFor(OWNER, WS),

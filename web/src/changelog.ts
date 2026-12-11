@@ -18,6 +18,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.11.0',
+    date: '2026-12-11',
+    changes: [
+      'One person can now belong to several companies, with a different role in each — add someone who already works with another company and they simply join yours too.',
+      'Switch company from the small round button next to the company name at the top of the sidebar. You land back in the company you last used.',
+    ],
+  },
+  {
+    version: '1.10.2',
+    date: '2026-12-11',
+    changes: ['Fixed: “Open” on a workspace in the System admin console now takes you into that workspace.'],
+  },
+  {
     version: '1.10.1',
     date: '2026-12-11',
     changes: [

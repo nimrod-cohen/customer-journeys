@@ -66,7 +66,7 @@ Apply these without being asked; they are project-wide rules.
 
 ## Roles & capabilities (§3A)
 
-Four roles. `system-admin` (in `platform_admins`) is the **only cross-tenant role** — the authorizer injects an `is_platform_admin` claim, RLS has a narrow exception for it, and every cross-tenant access is written to `admin_audit_log`. The other three (`owner` / `marketer` / `accounting`) are workspace-scoped via `workspace_users.role`; a user may hold different roles in different workspaces.
+Four roles. `system-admin` (in `platform_admins`) is the **only cross-tenant role** — the authorizer injects an `is_platform_admin` claim, RLS has a narrow exception for it, and every cross-tenant access is written to `admin_audit_log`. The other three (`owner` / `marketer` / `accounting`) are COMPANY roles (`company_users.role`), one per company the user belongs to; a marketer's workspaces are their `workspace_users` grants in that company.
 
 Capability gates used throughout the API: `manage_content` (marketer-level: profiles, segments, broadcasts, automations, templates, topics-read), `manage_sending_domain` (provider/connector/domain config), `manage_workspace_users` (owner-level: workspace settings, topics management).
 
@@ -98,10 +98,12 @@ console only covers what an owner can't do (create a company, its first workspac
 first person). `PUT /company/users/:userId/password` (`manage_workspace_users`) lets an
 owner set a member's password for an account whose mailbox can't receive the
 invite/reset link (e.g. a reviewer demo login): members only, never a platform admin,
+never someone who ALSO belongs to another company (anyone can be added by email, so
+that would let one company's owner take over an account another company relies on),
 voids any outstanding invite/reset token, and audited (without the password) when a
 platform admin does it.
 
-**Company → Workspace (extends §6).** A `companies` table groups workspaces; every workspace has `company_id NOT NULL`. **Isolation is unchanged and stays at the workspace level** — a company is purely the organizational parent so a platform admin can pick company → workspace (sidebar `CompanyWorkspacePicker`, fed by `GET /admin/companies`). Workspaces created without a `company_id` (chiefly integration tests) are auto-assigned to a shared `Unassigned` company by a BEFORE-INSERT trigger; product paths always supply a real one. **A user belongs to ONE company:** `addMember` 409s when adding a user to a workspace whose company differs from one they already belong to.
+**Company → Workspace (extends §6).** A `companies` table groups workspaces; every workspace has `company_id NOT NULL`. **Isolation is unchanged and stays at the workspace level** — a company is purely the organizational parent so a platform admin can pick company → workspace (sidebar `CompanyWorkspacePicker`, fed by `GET /admin/companies`). Workspaces created without a `company_id` (chiefly integration tests) are auto-assigned to a shared `Unassigned` company by a BEFORE-INSERT trigger; product paths always supply a real one. **A user may belong to SEVERAL companies, with a role in each** (`company_users`). Every session works in ONE company, and the role + reachable workspaces come from THAT company's row only — an owner of A is just a marketer in B if that is their role there. The authorizer resolves it with `resolveCompanyMembership` (`services/authorizer/src/company.ts`, shared with local-api): the token's active workspace's company, else the token's `company_id`, else the first company by name — each counting only where the user has a row, so a hint narrows but never grants. Marketer grants are filtered to that company too. `POST /workspace/switch` takes `workspace_id` OR `company_id`; login takes an optional `company_id` (the SPA remembers the browser's last company, `cdp.lastCompany`). The sidebar header's company name carries a round ▾ switcher (`web/src/components/CompanySwitcher.tsx`) when there is more than one company to pick (always for a platform admin).
 
 **The admin console owns the whole recovery path for a company with no workspace.**
 `/company/users` and `/company/workspaces` derive the company from the caller's

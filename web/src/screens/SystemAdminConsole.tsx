@@ -4,7 +4,8 @@
 // system-admin; the server independently 403s non-admins. data-testid preserved.
 import { useEffect, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
-import { api } from '../store/session.js';
+import { api, switchWorkspace } from '../store/session.js';
+import { navigate } from '../router.js';
 import { Badge, Button, Card, Field, Input, PageHeader, Select, Switch, toneFor } from '../ui/kit.js';
 import { showToast } from '../ui/toast.js';
 
@@ -27,7 +28,6 @@ export function SystemAdminConsole() {
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [selected, setSelected] = useState<Record<string, unknown> | null>(null);
   // Destructive delete needs an explicit type-the-name confirmation.
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   const [confirmText, setConfirmText] = useState('');
@@ -195,9 +195,12 @@ export function SystemAdminConsole() {
     }
   };
 
+  // Open = step INTO the workspace, exactly as the sidebar company/workspace picker
+  // does. It used to print the raw workspace row at the very bottom of this long
+  // page — off-screen, so the button looked dead.
   const open = async (id: string) => {
-    const r = await api.get<{ workspace: Record<string, unknown> }>(`/admin/workspaces/${id}`);
-    setSelected(r.workspace);
+    await switchWorkspace(id);
+    navigate('/dashboards');
   };
 
   const doDelete = async () => {
@@ -478,14 +481,6 @@ export function SystemAdminConsole() {
           </Card>
         ))}
       </div>
-
-      {selected ? (
-        <Card class="mt-5 overflow-auto p-4">
-          <pre data-testid="admin-workspace-detail" class="font-mono text-xs text-stone-700">
-            {JSON.stringify(selected, null, 2)}
-          </pre>
-        </Card>
-      ) : null}
 
       {/* Destructive delete: type the exact name to confirm. */}
       {deleteTarget

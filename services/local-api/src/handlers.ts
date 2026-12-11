@@ -324,11 +324,13 @@ export const getMe: Handler = async (ctx, pool) => {
   } else if (role === 'accounting') {
     memberships = [];
   } else if (role === 'marketer') {
+    // Only the grants in the company this session works in — the same person may be
+    // a marketer somewhere else too.
     const { rows } = await pool.query<{ workspace_id: string; name: string }>(
       `SELECT wu.workspace_id, w.name
          FROM workspace_users wu JOIN workspaces w ON w.id = wu.workspace_id
-        WHERE wu.user_id = $1 ORDER BY w.name`,
-      [ctx.userId ?? ''],
+        WHERE wu.user_id = $1 AND w.company_id = $2 ORDER BY w.name`,
+      [ctx.userId ?? '', companyIdClaim],
     );
     memberships = rows.map((r) => ({ workspaceId: r.workspace_id, role: 'marketer', name: r.name }));
   } else {
@@ -377,6 +379,15 @@ export const getMe: Handler = async (ctx, pool) => {
   }
   // App-owned profile (display name); identity/email live in the auth provider.
   const prof = await pool.query<{ name: string | null }>('SELECT name FROM users WHERE id = $1', [ctx.userId ?? '']);
+  // Every company this person belongs to, with their role in each — the header's
+  // company switcher. A platform admin's list of ALL companies is /admin/companies.
+  const cos = await pool.query<{ id: string; name: string; role: string }>(
+    `SELECT c.id, c.name, cu.role
+       FROM company_users cu JOIN companies c ON c.id = cu.company_id
+      WHERE cu.user_id = $1
+      ORDER BY c.name, c.id`,
+    [ctx.userId ?? ''],
+  );
   return ok({
     sub: ctx.userId,
     email: await resolveEmail(pool, ctx.userId),
@@ -389,6 +400,7 @@ export const getMe: Handler = async (ctx, pool) => {
     role,
     is_platform_admin: ctx.isPlatformAdmin,
     memberships,
+    companies: cos.rows,
   });
 };
 
@@ -450,20 +462,6 @@ export const addMember: Handler = async (ctx, pool, req) => {
   // Can't change your OWN role (addMember upserts the role on conflict).
   if (userId === ctx.userId) {
     return ok({ error: 'you cannot change your own role — ask another owner' }, 403);
-  }
-  // A user belongs to ONE company: reject adding them here if they already have a
-  // membership in a workspace owned by a DIFFERENT company than this workspace's.
-  const conflict = await pool.query(
-    `SELECT 1
-       FROM workspace_users wu
-       JOIN workspaces w ON w.id = wu.workspace_id
-      WHERE wu.user_id = $1
-        AND w.company_id <> (SELECT company_id FROM workspaces WHERE id = $2)
-      LIMIT 1`,
-    [userId, ctx.workspaceId],
-  );
-  if ((conflict.rowCount ?? 0) > 0) {
-    return ok({ error: 'user already belongs to another company' }, 409);
   }
   await pool.query(
     `INSERT INTO workspace_users (workspace_id, user_id, role) VALUES ($1, $2, $3)
@@ -541,7 +539,7 @@ export const updateMember: Handler = async (ctx, pool, req) => {
 // ---------------------------------------------------------------------------
 // company users + roles (company-centric RBAC, manage_workspace_users)
 //
-// A user belongs to ONE company with a company ROLE (owner|marketer|accounting).
+// A user may belong to SEVERAL companies, with a ROLE in each (owner|marketer|accounting).
 // Owners access every workspace; a MARKETER's access is the set of workspace_users
 // GRANTS; accounting has none. "Pass ownership" = promote another user to owner
 // (co-owners). A company must always keep ≥1 owner (last-owner guard).
@@ -700,12 +698,8 @@ async function addUserToCompany(args: {
     await pool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [userId, email]);
     invited = true;
   }
-  // A user belongs to ONE company — reject if already in a different one.
-  const other = await pool.query(
-    'SELECT 1 FROM company_users WHERE user_id = $1 AND company_id <> $2 LIMIT 1',
-    [userId, companyId],
-  );
-  if ((other.rowCount ?? 0) > 0) return ok({ error: 'user already belongs to another company' }, 409);
+  // A person may belong to several companies (a role in each), so an account that
+  // already exists elsewhere is simply added here too.
   await pool.query(
     'INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (company_id, user_id) DO UPDATE SET role = EXCLUDED.role',
     [companyId, userId, role],
@@ -816,6 +810,17 @@ export const setCompanyUserPassword: Handler = async (ctx, pool, req) => {
   if ((member.rowCount ?? 0) === 0) return ok({ error: 'not a member of this company' }, 404);
   const admin = await pool.query('SELECT 1 FROM platform_admins WHERE user_id = $1', [userId]);
   if ((admin.rowCount ?? 0) > 0) return ok({ error: "a platform admin's password can't be set here" }, 403);
+  // One account can belong to several companies, and anyone can be added to a
+  // company by email alone. Setting the password of someone who is also in
+  // ANOTHER company would let one company's owner take over an account another
+  // company relies on — so only an account this company has to itself qualifies.
+  const elsewhere = await pool.query('SELECT 1 FROM company_users WHERE user_id = $1 AND company_id <> $2 LIMIT 1', [
+    userId,
+    companyId,
+  ]);
+  if ((elsewhere.rowCount ?? 0) > 0) {
+    return ok({ error: 'this person also belongs to another company, so only they can change their password' }, 403);
+  }
   const updated = await pool.query('UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1', [
     userId,
     hashPassword(password),

@@ -126,8 +126,8 @@ export function createApp(opts: CreateAppOptions): Hono {
 
   app.post('/workspace/switch', async (c) => {
     const body = await safeJson(c);
-    const r = await switchWorkspace(lookups, c.req.header('authorization') ?? null, body);
-    return c.json(r.body as object, r.status as 200 | 400 | 401 | 403);
+    const r = await switchWorkspace(lookups, env.pool, c.req.header('authorization') ?? null, body);
+    return c.json(r.body as object, r.status as 200 | 400 | 401 | 403 | 404);
   });
 
   // A company owner creates their FIRST workspace (the workspace-less token can't

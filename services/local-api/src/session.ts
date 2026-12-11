@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { switchActiveWorkspace } from '@cdp/tenancy';
-import { findDevUser, DEV_USERS, type Membership } from '@cdp/shared';
+import { findDevUser, DEV_USERS, type CompanyMembership, type Membership } from '@cdp/shared';
 import { encodeDevToken, decodeDevToken, extractBearer } from './auth.js';
 import type { AuthorizerLookups } from './auth.js';
 import { hashPassword, verifyPassword } from './creds.js';
@@ -76,14 +76,21 @@ export async function devLogin(
   }
   if (!sub) return { status: 400, body: { error: 'email + password required' } };
 
-  const [memberships, isPlatformAdmin] = await Promise.all([
-    lookups.loadMemberships(sub),
+  // A person may belong to several companies; the login works in ONE. A requested
+  // workspace picks its company; else a requested company (the browser remembers
+  // the last one); else their first company by name. The role and reachable
+  // workspaces are that company's only (resolveCompanyMembership).
+  const requested = typeof b.workspace_id === 'string' && b.workspace_id ? b.workspace_id : null;
+  const requestedCompany = typeof b.company_id === 'string' && b.company_id ? b.company_id : null;
+  const hint = { workspaceId: requested, companyId: requestedCompany };
+  const [company, memberships, isPlatformAdmin] = await Promise.all([
+    lookups.loadCompany(sub, hint),
+    lookups.loadMemberships(sub, hint),
     lookups.loadIsPlatformAdmin(sub),
   ]);
 
   // Choose the active workspace: a requested one (must be valid), else the first
   // membership, else null (platform admins may have none).
-  const requested = typeof b.workspace_id === 'string' ? b.workspace_id : null;
   let active: string | null = null;
   if (requested) {
     const allowed =
@@ -95,25 +102,48 @@ export async function devLogin(
   } else {
     active = memberships[0]?.workspaceId ?? null;
   }
+  return sessionFor(pool, sub, active, company, memberships, isPlatformAdmin, 200);
+}
 
+/**
+ * The session response for (user, active workspace, company). Shared by login and
+ * switching, so a switch lands exactly where a fresh login into that company would.
+ */
+async function sessionFor(
+  pool: Pool,
+  sub: string,
+  active: string | null,
+  company: CompanyMembership | null,
+  memberships: readonly Membership[],
+  isPlatformAdmin: boolean,
+  status: number,
+): Promise<SessionResult> {
   // A non-platform-admin with no active workspace is one of two cases:
-  //  - a COMPANY OWNER who has registered but not yet created a workspace →
-  //    log them in to the "create your first workspace" state (needs_workspace),
-  //  - anyone else → genuinely no access, reject (don't mint a token that lands
-  //    on an empty dashboard).
+  //  - a COMPANY OWNER whose company has no workspace yet → the "create your first
+  //    workspace" state (needs_workspace),
+  //  - an ACCOUNTING user or a MARKETER not yet granted any workspace → a
+  //    workspace-less session carrying their company role, so the SPA can route
+  //    them (accounting → Billing; marketer → "no workspaces assigned yet").
   if (active === null && !isPlatformAdmin) {
-    const owned = await pool.query<{ id: string; name: string; email: string | null; user_name: string | null }>(
-      `SELECT c.id, c.name, u.email, u.name AS user_name
-         FROM companies c JOIN users u ON u.id = c.owner_user_id
-        WHERE c.owner_user_id = $1
-        LIMIT 1`,
-      [sub],
-    );
-    if (owned.rows[0]) {
-      const co = owned.rows[0];
-      const token = encodeDevToken({ sub, workspace_id: null });
+    if (!company) {
       return {
-        status: 200,
+        status: 403,
+        body: { error: 'This account has no workspace access. Ask an owner to invite you, or register a new company.' },
+      };
+    }
+    const co = await pool.query<{ name: string; owner_user_id: string | null }>(
+      'SELECT name, owner_user_id FROM companies WHERE id = $1',
+      [company.companyId],
+    );
+    const token = encodeDevToken({ sub, workspace_id: null, company_id: company.companyId });
+    const companyRef = { id: company.companyId, name: co.rows[0]?.name ?? '' };
+    if (company.role === 'owner' && co.rows[0]?.owner_user_id === sub) {
+      const u = await pool.query<{ email: string | null; name: string | null }>(
+        'SELECT email, name FROM users WHERE id = $1',
+        [sub],
+      );
+      return {
+        status,
         body: {
           token,
           sub,
@@ -121,50 +151,43 @@ export async function devLogin(
           is_platform_admin: false,
           memberships: [],
           needs_workspace: true,
-          company: { id: co.id, name: co.name },
-          email: co.email,
-          name: co.user_name,
-        },
-      };
-    }
-    // A company user with a role but no active workspace — an ACCOUNTING user
-    // (company-level billing only) or a MARKETER not yet granted any workspace.
-    // Log them in workspace-less carrying their company role so the SPA can route
-    // them (accounting → Billing; marketer → "no workspaces assigned yet").
-    const company = await lookups.loadCompany(sub);
-    if (company) {
-      const co = await pool.query<{ name: string }>('SELECT name FROM companies WHERE id = $1', [
-        company.companyId,
-      ]);
-      const token = encodeDevToken({ sub, workspace_id: null });
-      return {
-        status: 200,
-        body: {
-          token,
-          sub,
-          workspace_id: null,
-          is_platform_admin: false,
-          memberships: [],
-          role: company.role,
-          company: { id: company.companyId, name: co.rows[0]?.name ?? '' },
+          company: companyRef,
+          email: u.rows[0]?.email ?? null,
+          name: u.rows[0]?.name ?? null,
         },
       };
     }
     return {
-      status: 403,
-      body: { error: 'This account has no workspace access. Ask an owner to invite you, or register a new company.' },
+      status,
+      body: {
+        token,
+        sub,
+        workspace_id: null,
+        is_platform_admin: false,
+        memberships: [],
+        role: company.role,
+        company: companyRef,
+      },
     };
   }
 
-  const token = encodeDevToken({ sub, workspace_id: active });
+  // The token names the company it works in: the active workspace's (a platform
+  // admin may be viewing a company they don't belong to).
+  let companyId = company?.companyId ?? null;
+  if (active) {
+    const w = await pool.query<{ company_id: string }>('SELECT company_id FROM workspaces WHERE id = $1', [active]);
+    companyId = w.rows[0]?.company_id ?? companyId;
+  }
+  const token = encodeDevToken({ sub, workspace_id: active, company_id: companyId });
   return {
-    status: 200,
+    status,
     body: {
       token,
       sub,
       workspace_id: active,
+      company_id: companyId,
       is_platform_admin: isPlatformAdmin,
-      role: memberships.find((m) => m.workspaceId === active)?.role ?? memberships[0]?.role ?? null,
+      role: memberships.find((m) => m.workspaceId === active)?.role ?? company?.role ?? null,
       memberships,
     },
   };
@@ -220,7 +243,7 @@ export async function registerOwner(pool: Pool, body: unknown): Promise<SessionR
       [companyId, userId],
     );
     await client.query('COMMIT');
-    const token = encodeDevToken({ sub: userId, workspace_id: null });
+    const token = encodeDevToken({ sub: userId, workspace_id: null, company_id: companyId });
     return {
       status: 201,
       body: {
@@ -271,8 +294,9 @@ export async function createFirstWorkspace(
   if (!name) return { status: 400, body: { error: 'workspace name is required' } };
 
   const owned = await pool.query<{ id: string }>(
-    'SELECT id FROM companies WHERE owner_user_id = $1 LIMIT 1',
-    [jwt.sub],
+    // A person may own several companies: the one the session is in comes first.
+    'SELECT id FROM companies WHERE owner_user_id = $1 ORDER BY (id = $2) DESC, name LIMIT 1',
+    [jwt.sub, jwt.company_id ?? null],
   );
   const companyId = owned.rows[0]?.id;
   if (!companyId) {
@@ -294,7 +318,7 @@ export async function createFirstWorkspace(
       [companyId, jwt.sub],
     );
     await client.query('COMMIT');
-    const token = encodeDevToken({ sub: jwt.sub, workspace_id: wsId });
+    const token = encodeDevToken({ sub: jwt.sub, workspace_id: wsId, company_id: companyId });
     return {
       status: 201,
       body: {
@@ -321,6 +345,7 @@ export async function createFirstWorkspace(
  */
 export async function switchWorkspace(
   lookups: AuthorizerLookups,
+  pool: Pool,
   authorization: string | null,
   body: unknown,
 ): Promise<SessionResult> {
@@ -329,30 +354,44 @@ export async function switchWorkspace(
   if (!jwt) return { status: 401, body: { error: 'invalid token' } };
 
   const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
-  const target = String(b.workspace_id ?? '');
-  if (!target) return { status: 400, body: { error: 'workspace_id required' } };
+  const target = typeof b.workspace_id === 'string' ? b.workspace_id : '';
+  const targetCompany = typeof b.company_id === 'string' ? b.company_id : '';
+  if (!target && !targetCompany) return { status: 400, body: { error: 'workspace_id or company_id required' } };
 
-  const [memberships, isPlatformAdmin] = await Promise.all([
-    lookups.loadMemberships(jwt.sub),
-    lookups.loadIsPlatformAdmin(jwt.sub),
-  ]);
+  const isPlatformAdmin = await lookups.loadIsPlatformAdmin(jwt.sub);
 
-  try {
-    const wsCtx = switchActiveWorkspace(memberships, target, isPlatformAdmin);
-    const token = encodeDevToken({ sub: jwt.sub, workspace_id: wsCtx.workspaceId });
-    return {
-      status: 200,
-      body: {
-        token,
-        sub: jwt.sub,
-        workspace_id: wsCtx.workspaceId,
-        role: wsCtx.role ?? null,
-        is_platform_admin: isPlatformAdmin,
-      },
-    };
-  } catch {
-    return { status: 403, body: { error: 'cannot switch to that workspace' } };
+  if (target) {
+    // Into a workspace: its company becomes the active one, with THAT company's role.
+    const hint = { workspaceId: target };
+    const [company, memberships] = await Promise.all([
+      lookups.loadCompany(jwt.sub, hint),
+      lookups.loadMemberships(jwt.sub, hint),
+    ]);
+    try {
+      switchActiveWorkspace(memberships, target, isPlatformAdmin);
+    } catch {
+      return { status: 403, body: { error: 'cannot switch to that workspace' } };
+    }
+    return sessionFor(pool, jwt.sub, target, company, memberships, isPlatformAdmin, 200);
   }
+
+  // Into a company: the user must belong to it (a platform admin may enter any),
+  // landing in its first workspace they can reach — or a company-level session.
+  const company = await lookups.loadCompany(jwt.sub, { companyId: targetCompany });
+  if (company?.companyId === targetCompany) {
+    const memberships = await lookups.loadMemberships(jwt.sub, { companyId: targetCompany });
+    return sessionFor(pool, jwt.sub, memberships[0]?.workspaceId ?? null, company, memberships, isPlatformAdmin, 200);
+  }
+  if (isPlatformAdmin) {
+    const ws = await pool.query<{ id: string }>(
+      'SELECT id FROM workspaces WHERE company_id = $1 ORDER BY name LIMIT 1',
+      [targetCompany],
+    );
+    if (!ws.rows[0]) return { status: 404, body: { error: 'that company has no workspace yet' } };
+    const memberships = await lookups.loadMemberships(jwt.sub, { workspaceId: ws.rows[0].id });
+    return sessionFor(pool, jwt.sub, ws.rows[0].id, null, memberships, true, 200);
+  }
+  return { status: 403, body: { error: 'cannot switch to that company' } };
 }
 
 /**

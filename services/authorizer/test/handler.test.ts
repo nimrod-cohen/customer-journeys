@@ -27,7 +27,7 @@ describe('makeAuthorizerHandler — delegation', () => {
     const res = await handler(makeEvent('tok'));
 
     expect(verifyJwt).toHaveBeenCalledWith('tok');
-    expect(loadMemberships).toHaveBeenCalledWith('user-1');
+    expect(loadMemberships).toHaveBeenCalledWith('user-1', expect.objectContaining({ workspaceId: expect.anything() }));
     expect(loadIsPlatformAdmin).toHaveBeenCalledWith('user-1');
     expect(res.policyDocument.Statement[0]?.Effect).toBe('Allow');
     expect(res.context.workspace_id).toBe('ws-a');

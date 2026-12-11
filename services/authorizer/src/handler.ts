@@ -5,6 +5,7 @@
 // returning an API Gateway authorizer policy. All I/O (JWKS verification, DB
 // lookups) is INJECTED so the handler stays thin and fully unit-testable.
 import type { CompanyMembership, Membership } from '@cdp/shared';
+import type { CompanyHint } from './company.js';
 import {
   authorize,
   buildAuthorizerPolicy,
@@ -24,9 +25,9 @@ export interface AuthorizerDeps {
   /** Verify a Supabase JWT against JWKS; reject on bad signature/expiry. */
   verifyJwt(token: string): Promise<DecodedJwt>;
   /** The user's COMPANY membership (company-centric RBAC). Optional for legacy tests. */
-  loadCompany?(userId: string): Promise<CompanyMembership | null>;
+  loadCompany?(userId: string, hint?: CompanyHint): Promise<CompanyMembership | null>;
   /** Load the workspaces the user may ACT in (owner→all, marketer→grants, accounting→none). */
-  loadMemberships(userId: string): Promise<readonly Membership[]>;
+  loadMemberships(userId: string, hint?: CompanyHint): Promise<readonly Membership[]>;
   /** Whether the user is in `platform_admins`. */
   loadIsPlatformAdmin(userId: string): Promise<boolean>;
 }
@@ -59,9 +60,12 @@ export function makeAuthorizerHandler(deps: AuthorizerDeps) {
       throw new Error(UNAUTHORIZED);
     }
 
+    // The company the request acts in comes from the token's active workspace (or
+    // chosen company), so the role is that company's — never another one's.
+    const hint: CompanyHint = { workspaceId: jwt.workspace_id, companyId: jwt.company_id ?? null };
     const [company, memberships, isPlatformAdmin] = await Promise.all([
-      deps.loadCompany ? deps.loadCompany(jwt.sub) : Promise.resolve(null),
-      deps.loadMemberships(jwt.sub),
+      deps.loadCompany ? deps.loadCompany(jwt.sub, hint) : Promise.resolve(null),
+      deps.loadMemberships(jwt.sub, hint),
       deps.loadIsPlatformAdmin(jwt.sub),
     ]);
 
