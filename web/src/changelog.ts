@@ -18,6 +18,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.10.2',
+    date: '2026-12-11',
+    changes: ['Fixed: “Open” on a workspace in the System admin console now takes you into that workspace.'],
+  },
+  {
     version: '1.10.1',
     date: '2026-12-11',
     changes: [
