@@ -100,6 +100,10 @@ workspace AND its first person both have to come from the platform admin.
 routes cannot drift. The admin POST grants a `marketer` EVERY workspace in the
 company when none are named: a marketer with no grants cannot sign in at all, so
 adding one without them would be another dead end.
+`PUT /admin/companies/:id/users/:userId/password` sets a password directly, for an account
+whose mailbox can't receive the invite/reset link (e.g. a reviewer demo login). Only the
+named company's members; audited WITHOUT the password; voids any outstanding invite/reset
+token; refuses any platform admin, so one admin can never take over another's sign-in.
 
 **A company with ZERO workspaces needs a platform admin to rescue it.** `POST
 /workspaces` derives the company from the CALLER'S ACTIVE workspace, so a company

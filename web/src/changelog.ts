@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.10.0',
+    date: '2026-12-11',
+    changes: [
+      'System admins can set a user’s password directly from the admin console (Users → ⋮ → Set password…), for accounts that can’t receive the invite or reset email, such as a demo login for a reviewer.',
+    ],
+  },
+  {
     version: '1.9.0',
     date: '2026-12-10',
     changes: [

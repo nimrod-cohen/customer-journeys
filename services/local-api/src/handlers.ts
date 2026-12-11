@@ -100,6 +100,7 @@ async function resolveUserIdByEmail(pool: Pool, email: string): Promise<string |
 }
 import { handleAdminAccess, writeAuditEntry } from '@cdp/service-api';
 import { recordCrossTenantAccess } from '@cdp/tenancy';
+import { hashPassword } from './creds.js';
 import {
   compileWhere,
   validateAst,
@@ -7740,6 +7741,49 @@ export const adminAddCompanyUser: Handler = async (ctx, pool, req, deps) => {
 };
 
 /**
+ * PUT /admin/companies/:id/users/:userId/password — a platform admin sets a company
+ * user's password directly (audited). For an account whose mailbox cannot receive
+ * the invite or reset email — a demo login handed to Meta's App Review, say — the
+ * emailed link is otherwise the only way in.
+ *
+ * Scoped to the NAMED company (a user outside it 404s), and it refuses any platform
+ * admin: one admin must not be able to take over another's sign-in. Any outstanding
+ * invite/reset link is voided, so the password set here is the one that holds. The
+ * audit row names who and whom — never the password.
+ */
+export const adminSetCompanyUserPassword: Handler = async (ctx, pool, req) => {
+  const companyId = req.params.id!;
+  const userId = req.params.userId!;
+  const password = String(asObject(req.body).password ?? '');
+  if (password.length < ADMIN_PASSWORD_MIN) {
+    return ok({ error: `password must be at least ${ADMIN_PASSWORD_MIN} characters` }, 400);
+  }
+  const member = await pool.query('SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2', [
+    companyId,
+    userId,
+  ]);
+  if ((member.rowCount ?? 0) === 0) return ok({ error: 'not found' }, 404);
+  const admin = await pool.query('SELECT 1 FROM platform_admins WHERE user_id = $1', [userId]);
+  if ((admin.rowCount ?? 0) > 0) {
+    return ok({ error: "a platform admin's password can't be set here" }, 403);
+  }
+  const updated = await pool.query('UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1', [
+    userId,
+    hashPassword(password),
+  ]);
+  if ((updated.rowCount ?? 0) === 0) return ok({ error: 'not found' }, 404);
+  await pool.query('UPDATE user_auth_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [userId]);
+  await writeAuditEntry(
+    recordCrossTenantAccess(ctx.userId ?? '', null, 'admin.set_user_password', {
+      company_id: companyId,
+      target_user_id: userId,
+    }),
+  );
+  return ok({ ok: true });
+};
+const ADMIN_PASSWORD_MIN = 8;
+
+/**
  * DELETE /admin/companies/:id — delete a company (platform admin; audited).
  *
  * By DEFAULT only an EMPTY company can be deleted: a company with workspaces 409s,
@@ -9106,6 +9150,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'POST /admin/companies/:id/workspaces': adminCreateCompanyWorkspace,
   'GET /admin/companies/:id/users': adminListCompanyUsers,
   'POST /admin/companies/:id/users': adminAddCompanyUser,
+  'PUT /admin/companies/:id/users/:userId/password': adminSetCompanyUserPassword,
   'DELETE /admin/companies/:id': adminDeleteCompany,
   'PATCH /admin/workspaces/:id': adminUpdateWorkspace,
   'DELETE /admin/workspaces/:id': adminDeleteWorkspace,
