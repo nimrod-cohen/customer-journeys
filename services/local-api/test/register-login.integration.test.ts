@@ -148,6 +148,27 @@ describeMaybe('register + bootstrap + login (real Postgres)', () => {
     expect(mem.users.some((m) => m.email.startsWith('user-'))).toBe(false);
   });
 
+  it('a successful login records last_login_at, shown in the company users list', async () => {
+    const login = await loginBody();
+    const mem = (await (await get('/company/users', login.token)).json()) as {
+      users: { email: string; last_login_at: string | null }[];
+    };
+    const at = mem.users.find((m) => m.email === EMAIL)?.last_login_at;
+    expect(at).toBeTruthy();
+    expect(Date.now() - new Date(at as string).getTime()).toBeLessThan(60_000);
+  });
+
+  it('a failed login does not touch last_login_at', async () => {
+    const before = await loginBody();
+    const read = async () =>
+      ((await (await get('/company/users', before.token)).json()) as {
+        users: { email: string; last_login_at: string | null }[];
+      }).users.find((m) => m.email === EMAIL)?.last_login_at;
+    const t0 = await read();
+    expect((await post('/auth/dev-login', { email: EMAIL, password: 'wrong-password' })).status).toBe(401);
+    expect(await read()).toBe(t0);
+  });
+
   it('rejects a wrong password and a duplicate registration', async () => {
     expect((await post('/auth/dev-login', { email: EMAIL, password: 'nope' })).status).toBe(401);
     const dup = await post('/auth/register', { name: 'x', email: EMAIL, password: 'another-pw-1', company_name: 'Dup Co' });

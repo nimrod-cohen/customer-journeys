@@ -623,8 +623,14 @@ export const listCompanyUsers: Handler = async (ctx, pool) => {
  * sharing this core is what stops the two answers drifting apart.
  */
 async function listUsersOfCompany(pool: Pool, companyId: string): Promise<HandlerResponse> {
-  const { rows } = await pool.query<{ user_id: string; role: string; email: string | null; name: string | null }>(
-    `SELECT cu.user_id, cu.role, u.email, u.name
+  const { rows } = await pool.query<{
+    user_id: string;
+    role: string;
+    email: string | null;
+    name: string | null;
+    last_login_at: Date | null;
+  }>(
+    `SELECT cu.user_id, cu.role, u.email, u.name, u.last_login_at
        FROM company_users cu LEFT JOIN users u ON u.id = cu.user_id
       WHERE cu.company_id = $1
       ORDER BY (cu.role = 'owner') DESC, u.email`,
@@ -652,6 +658,7 @@ async function listUsersOfCompany(pool: Pool, companyId: string): Promise<Handle
       email: r.email ?? emailForUser(r.user_id),
       name: r.name ?? null,
       role: r.role,
+      last_login_at: r.last_login_at ? r.last_login_at.toISOString() : null,
       workspace_ids: r.role === 'marketer' ? (grantsByUser.get(r.user_id) ?? []) : [],
     })),
     workspaces: ws.rows,

@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.13.0',
+    date: '2026-12-11',
+    changes: [
+      'The Users list now shows when each person last logged in (or that they never have), so you can see who is actually using their access.',
+    ],
+  },
+  {
     version: '1.12.0',
     date: '2026-12-11',
     changes: [
