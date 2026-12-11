@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { api } from '../store/session.js';
-import { ActionMenu, Badge, Button, Card, Field, Input, PageHeader, Select, Switch, toneFor } from '../ui/kit.js';
+import { Badge, Button, Card, Field, Input, PageHeader, Select, Switch, toneFor } from '../ui/kit.js';
 import { showToast } from '../ui/toast.js';
 
 interface AdminWorkspace {
@@ -158,33 +158,6 @@ export function SystemAdminConsole() {
       showToast(r.invited ? `Invited ${email}.` : `Added ${email}.`, { tone: 'success' });
     } catch (e) {
       setUsersErr((e as { error?: string })?.error ?? 'could not add the user');
-    }
-  };
-
-  // Set a user's password directly — for an account whose mailbox can't receive
-  // the invite/reset email (e.g. a demo login for Meta's App Review). Audited.
-  const [pwTarget, setPwTarget] = useState<{ companyId: string; user: CompanyUser } | null>(null);
-  const [pwValue, setPwValue] = useState('');
-  const [pwErr, setPwErr] = useState('');
-
-  const openSetPassword = (companyId: string, user: CompanyUser) => {
-    setPwTarget({ companyId, user });
-    setPwValue('');
-    setPwErr('');
-  };
-
-  const savePassword = async () => {
-    if (!pwTarget) return;
-    setPwErr('');
-    try {
-      await api.put(`/admin/companies/${pwTarget.companyId}/users/${pwTarget.user.user_id}/password`, {
-        body: { password: pwValue },
-      });
-      showToast(`Password set for ${pwTarget.user.email}.`, { tone: 'success' });
-      setPwTarget(null);
-      setPwValue('');
-    } catch (e) {
-      setPwErr((e as { error?: string })?.error ?? 'could not set the password');
     }
   };
 
@@ -374,18 +347,6 @@ export function SystemAdminConsole() {
                       <li data-testid="admin-company-user" key={u.user_id} class="flex items-center gap-2">
                         <span class="text-ink-900">{u.email}</span>
                         <Badge tone={u.role === 'owner' ? 'success' : 'neutral'}>{u.role}</Badge>
-                        <span class="ml-auto">
-                          <ActionMenu
-                            data-testid="admin-user-actions"
-                            items={[
-                              {
-                                label: 'Set password…',
-                                'data-testid': 'admin-user-set-password',
-                                onSelect: () => openSetPassword(c.id, u),
-                              },
-                            ]}
-                          />
-                        </span>
                       </li>
                     ))}
                   </ul>
@@ -570,50 +531,6 @@ export function SystemAdminConsole() {
                     onClick={doDelete}
                   >
                     {deleteBusy ? 'Deleting…' : 'Delete workspace'}
-                  </Button>
-                </div>
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
-
-      {pwTarget
-        ? createPortal(
-            <div
-              data-testid="set-password-modal"
-              class="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
-              onClick={() => setPwTarget(null)}
-            >
-              <div
-                class="w-full max-w-md rounded-xl bg-surface p-5 shadow-soft"
-                onClick={(e: Event) => e.stopPropagation()}
-              >
-                <h3 class="text-lg font-bold text-ink-950">Set password</h3>
-                <p class="mt-2 text-sm text-stone-600">
-                  Sets a new sign-in password for <b>{pwTarget.user.email}</b>. Nothing is emailed, so pass it on
-                  yourself. Any pending invite or reset link stops working.
-                </p>
-                <Field label="New password (at least 8 characters)" class="mt-3">
-                  <Input
-                    data-testid="set-password-input"
-                    type="password"
-                    autocomplete="new-password"
-                    value={pwValue}
-                    onInput={(e: Event) => setPwValue((e.target as HTMLInputElement).value)}
-                  />
-                </Field>
-                {pwErr ? (
-                  <p data-testid="set-password-error" class="mt-2 text-sm text-rose-600">
-                    {pwErr}
-                  </p>
-                ) : null}
-                <div class="mt-4 flex justify-end gap-2">
-                  <Button variant="ghost" onClick={() => setPwTarget(null)}>
-                    Cancel
-                  </Button>
-                  <Button data-testid="confirm-set-password" disabled={pwValue.length < 8} onClick={savePassword}>
-                    Set password
                   </Button>
                 </div>
               </div>

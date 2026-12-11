@@ -16,6 +16,8 @@ interface TextDialog {
   readonly initial?: string;
   readonly placeholder?: string;
   readonly confirmLabel?: string;
+  /** A password: masked, kept out of autofill, and returned UNTRIMMED. */
+  readonly secret?: boolean;
   readonly resolve: (value: string | null) => void;
 }
 
@@ -73,7 +75,10 @@ export function DialogHost(): JSX.Element | null {
   if (!d) return null;
 
   const confirm = (): void => {
-    if (d.kind === 'text') close(inputRef.current?.value.trim() ?? '');
+    if (d.kind === 'text') {
+      const v = inputRef.current?.value ?? '';
+      close(d.secret ? v : v.trim());
+    }
     else close(true);
   };
 
@@ -98,7 +103,8 @@ export function DialogHost(): JSX.Element | null {
             <input
               ref={inputRef}
               data-testid="dialog-input"
-              type="text"
+              type={d.secret ? 'password' : 'text'}
+              autocomplete={d.secret ? 'new-password' : undefined}
               value={d.initial ?? ''}
               placeholder={d.placeholder ?? ''}
               onKeyDown={(e) => {
