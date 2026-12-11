@@ -128,12 +128,22 @@ describeMaybe('company-centric RBAC (real Postgres)', () => {
     expect(await grantsOf(NEWUSER)).toEqual([WS2]);
   });
 
-  it('rejects adding a user who already belongs to another company (409)', async () => {
+  it('adds a user who already belongs to another company, keeping their role there', async () => {
     const r = await call(world.env, 'POST', '/company/users', {
       token: tokenFor(OWNER, WS1),
-      body: { email: 'out@other.test', role: 'marketer' },
+      body: { email: 'out@other.test', role: 'marketer', workspace_ids: [WS1] },
     });
-    expect(r.status).toBe(409);
+    expect(r.status).toBe(201);
+    const rows = await world.pool.query<{ company_id: string; role: string }>(
+      'SELECT company_id, role FROM company_users WHERE user_id = $1 ORDER BY role',
+      [OUTSIDER],
+    );
+    expect(rows.rows).toEqual([
+      { company_id: CO, role: 'marketer' },
+      { company_id: CO2, role: 'owner' },
+    ]);
+    // Back to the fixture state the later tests expect.
+    await call(world.env, 'DELETE', `/company/users/${OUTSIDER}`, { token: tokenFor(OWNER, WS1) });
   });
 
   it('OWNER passes ownership (promotes another user to owner — co-owners)', async () => {

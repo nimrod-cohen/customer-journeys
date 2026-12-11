@@ -15,6 +15,13 @@ export interface Membership {
   readonly name?: string;
 }
 
+/** A company the signed-in person belongs to. */
+export interface CompanyRef {
+  readonly id: string;
+  readonly name: string;
+  readonly role: WorkspaceRole;
+}
+
 export interface Session {
   readonly token: string | null;
   readonly sub: string | null;
@@ -30,6 +37,9 @@ export interface Session {
   readonly companyName: string | null;
   /** The active company's logo (public /assets/<id> path), or null. Shown in the nav header. */
   readonly companyLogoUrl: string | null;
+  /** Every company this person belongs to, with their role in each (the header
+   *  switcher). A platform admin's list of ALL companies comes from /admin/companies. */
+  readonly companies: readonly CompanyRef[];
   /** The effective role for capability checks: workspace role or 'system-admin'. */
   readonly role: Role | null;
   readonly isPlatformAdmin: boolean;
@@ -53,6 +63,7 @@ const EMPTY: Session = {
   companyId: null,
   companyName: null,
   companyLogoUrl: null,
+  companies: [],
   role: null,
   isPlatformAdmin: false,
   memberships: [],
@@ -63,6 +74,25 @@ const EMPTY: Session = {
 // workspace_id + role and is the single scope source; we cache the resolved
 // identity too so the app rehydrates without a flash, then revalidate via /me.
 const STORAGE_KEY = 'cdp.session';
+// The company this browser last worked in, kept across log-outs so the next login
+// lands there again (a person may belong to several companies).
+const LAST_COMPANY_KEY = 'cdp.lastCompany';
+
+function lastCompany(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(LAST_COMPANY_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberCompany(id: string | null): void {
+  try {
+    if (id) globalThis.localStorage?.setItem(LAST_COMPANY_KEY, id);
+  } catch {
+    /* storage unavailable — the server's default (first company) applies */
+  }
+}
 
 function loadPersisted(): Session | null {
   try {
@@ -139,7 +169,9 @@ interface LoginResponse {
  * /me (a workspace-less non-admin can't call it); otherwise we refresh identity.
  */
 async function applyLogin(res: LoginResponse): Promise<void> {
-  const needsWorkspace = !res.is_platform_admin && !res.workspace_id;
+  // Only an owner whose company has no workspace yet; an accounting user (or a
+  // marketer with no grants) is workspace-less by design and goes to the shell.
+  const needsWorkspace = !res.is_platform_admin && !res.workspace_id && res.needs_workspace === true;
   sessionStore.set((s) => ({
     ...s,
     token: res.token,
@@ -172,12 +204,14 @@ interface MeResponse {
   role: WorkspaceRole | null;
   is_platform_admin: boolean;
   memberships: Membership[];
+  companies?: CompanyRef[];
 }
 
 /** Dev login: authenticate email + password, mint a token, then load /me. */
 export async function login(email: string, password: string): Promise<void> {
   const res = await api.post<LoginResponse>('/auth/dev-login', {
-    body: { email, password },
+    // The browser's last company first; the server ignores one the person no longer belongs to.
+    body: { email, password, ...(lastCompany() ? { company_id: lastCompany() } : {}) },
     // dev-login selects the initial active workspace — a session endpoint, not a
     // data request, so the workspace_id guard is intentionally bypassed here.
     allowWorkspaceId: true,
@@ -264,7 +298,9 @@ export async function refreshMe(): Promise<void> {
     role: effectiveRole(me.role, me.is_platform_admin),
     isPlatformAdmin: me.is_platform_admin,
     memberships: me.memberships,
+    companies: me.companies ?? [],
   }));
+  if (!me.is_platform_admin) rememberCompany(me.company_id ?? null);
 }
 
 interface SwitchResponse {
@@ -293,6 +329,21 @@ export async function switchWorkspace(workspaceId: string): Promise<void> {
     role: effectiveRole(res.role, res.is_platform_admin),
   }));
   await refreshMe();
+}
+
+/**
+ * Switch to another company the person belongs to (a platform admin: any company
+ * with a workspace). Lands exactly where a fresh login into that company would —
+ * its first reachable workspace, or a company-level session (accounting) — with
+ * THAT company's role.
+ */
+export async function switchCompany(companyId: string): Promise<void> {
+  const res = await api.post<LoginResponse>('/workspace/switch', {
+    body: { company_id: companyId },
+    allowWorkspaceId: true,
+  });
+  sessionStore.set((s) => ({ ...s, workspaceName: null, companyLogoUrl: null }));
+  await applyLogin(res);
 }
 
 /** Log out: clear the session entirely. */

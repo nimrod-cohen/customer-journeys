@@ -13,6 +13,8 @@ export interface DecodedJwt {
   readonly sub: string;
   /** The active workspace id claim (set by the login flow / switcher). */
   readonly workspace_id: string | null;
+  /** The chosen company, for a company-level session (no active workspace). */
+  readonly company_id?: string | null;
 }
 
 /**

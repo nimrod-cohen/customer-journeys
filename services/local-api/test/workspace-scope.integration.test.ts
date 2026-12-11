@@ -83,6 +83,7 @@ describeMaybe('workspace scope + switching (real Postgres)', () => {
     // Start on wsA, switch to wsB, then reads should flip to wsB only.
     const sw = await switchWorkspace(
       makePgLookups(world.pool),
+      world.pool,
       tokenFor(USER, WS_A),
       { workspace_id: WS_B },
     );

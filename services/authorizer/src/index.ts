@@ -6,6 +6,8 @@ import { makeProdDeps } from './deps.js';
 
 export { authorize, buildAuthorizerPolicy } from './authorize.js';
 export { makeAuthorizerHandler } from './handler.js';
+export { resolveCompanyMembership, membershipsInCompany } from './company.js';
+export type { CompanyHint, Queryable } from './company.js';
 export type { AuthorizerDeps, AuthorizerEvent } from './handler.js';
 export type { DecodedJwt, AuthorizerPolicy } from './authorize.js';
 

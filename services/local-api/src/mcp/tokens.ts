@@ -49,7 +49,7 @@ export async function resolveMcpToken(pool: Pool, raw: string | null): Promise<M
   // The SAME access rule as signing in: company owners hold no workspace_users row.
   const lookups = makePgLookups(pool);
   const [memberships, isAdmin] = await Promise.all([
-    lookups.loadMemberships(r.created_by),
+    lookups.loadMemberships(r.created_by, { workspaceId: r.workspace_id }),
     lookups.loadIsPlatformAdmin(r.created_by),
   ]);
   if (!isAdmin && !memberships.some((m) => m.workspaceId === r.workspace_id)) return null;

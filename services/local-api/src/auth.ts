@@ -12,7 +12,7 @@
 //
 // workspace_id ALWAYS comes from the token (the active-workspace claim), never
 // from a request body (CLAUDE.md inv.2).
-import { authorize, buildAuthorizerPolicy, type DecodedJwt } from '@cdp/service-authorizer';
+import { authorize, buildAuthorizerPolicy, type CompanyHint, type DecodedJwt } from '@cdp/service-authorizer';
 import type { CompanyMembership, Membership } from '@cdp/shared';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -31,6 +31,9 @@ export interface DevTokenPayload {
   readonly sub: string;
   /** The ACTIVE workspace id claim (set at login / switch). May be null. */
   readonly workspace_id: string | null;
+  /** The company the session works in. Set whenever it is known; the active
+   *  workspace's company still wins (see resolveCompanyMembership). */
+  readonly company_id?: string | null;
 }
 
 // The session token is HMAC-SIGNED (`<base64url(payload)>.<base64url(sig)>`), so a
@@ -86,10 +89,17 @@ export function decodeDevToken(token: string): DecodedJwt | null {
     if (!sub) return null;
     const ws = obj.workspace_id;
     const workspace_id = typeof ws === 'string' && ws.length > 0 ? ws : null;
-    return { sub, workspace_id };
+    const co = obj.company_id;
+    const company_id = typeof co === 'string' && co.length > 0 ? co : null;
+    return company_id ? { sub, workspace_id, company_id } : { sub, workspace_id };
   } catch {
     return null;
   }
+}
+
+/** The company hint a session token carries: its active workspace, then its company. */
+export function hintOf(jwt: DecodedJwt): CompanyHint {
+  return { workspaceId: jwt.workspace_id, companyId: jwt.company_id ?? null };
 }
 
 /** Extract a bearer token from an Authorization header value. */
@@ -102,9 +112,9 @@ export function extractBearer(header: string | undefined | null): string | null 
 /** The DB lookups the local authorizer needs (injected for testability). */
 export interface AuthorizerLookups {
   /** The user's COMPANY membership (company-centric RBAC), or null if none. */
-  loadCompany(userId: string): Promise<CompanyMembership | null>;
+  loadCompany(userId: string, hint?: CompanyHint): Promise<CompanyMembership | null>;
   /** The workspaces the user may ACT in (owner→all, marketer→grants, accounting→none). */
-  loadMemberships(userId: string): Promise<readonly Membership[]>;
+  loadMemberships(userId: string, hint?: CompanyHint): Promise<readonly Membership[]>;
   loadIsPlatformAdmin(userId: string): Promise<boolean>;
 }
 
@@ -128,8 +138,8 @@ export async function runLocalAuthorizer(
   if (!jwt) return { ok: false, status: 401, reason: 'invalid token' };
 
   const [company, memberships, isPlatformAdmin] = await Promise.all([
-    lookups.loadCompany(jwt.sub),
-    lookups.loadMemberships(jwt.sub),
+    lookups.loadCompany(jwt.sub, hintOf(jwt)),
+    lookups.loadMemberships(jwt.sub, hintOf(jwt)),
     lookups.loadIsPlatformAdmin(jwt.sub),
   ]);
 
