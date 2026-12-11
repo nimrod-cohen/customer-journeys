@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.10.1',
+    date: '2026-12-11',
+    changes: [
+      'Setting a user’s password now lives where the rest of user management is: Company settings → Users → ⋮ → Set password…, for company owners.',
+      'Fixed: a system admin viewing another company’s settings saw, and added people to, their own company under the other company’s name.',
+    ],
+  },
+  {
     version: '1.10.0',
     date: '2026-12-11',
     changes: [

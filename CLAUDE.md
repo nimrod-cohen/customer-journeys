@@ -89,6 +89,18 @@ Read via `getWorkspaceSettings`, written via the owner-gated `PUT /workspace/set
 
 ## Tenancy model
 
+**Company-scoped routes act on the ACTIVE workspace's company** (`companyIdForCtx`:
+workspace first, the token's company claim only when there is no active workspace). The
+claim is the caller's OWN company, so claim-first made a platform admin viewing another
+company's Company settings → Users change THEIR OWN company under the viewed company's
+name. **User management belongs to the company owner, not the system admin** — the admin
+console only covers what an owner can't do (create a company, its first workspace, its
+first person). `PUT /company/users/:userId/password` (`manage_workspace_users`) lets an
+owner set a member's password for an account whose mailbox can't receive the
+invite/reset link (e.g. a reviewer demo login): members only, never a platform admin,
+voids any outstanding invite/reset token, and audited (without the password) when a
+platform admin does it.
+
 **Company → Workspace (extends §6).** A `companies` table groups workspaces; every workspace has `company_id NOT NULL`. **Isolation is unchanged and stays at the workspace level** — a company is purely the organizational parent so a platform admin can pick company → workspace (sidebar `CompanyWorkspacePicker`, fed by `GET /admin/companies`). Workspaces created without a `company_id` (chiefly integration tests) are auto-assigned to a shared `Unassigned` company by a BEFORE-INSERT trigger; product paths always supply a real one. **A user belongs to ONE company:** `addMember` 409s when adding a user to a workspace whose company differs from one they already belong to.
 
 **The admin console owns the whole recovery path for a company with no workspace.**
@@ -100,10 +112,6 @@ workspace AND its first person both have to come from the platform admin.
 routes cannot drift. The admin POST grants a `marketer` EVERY workspace in the
 company when none are named: a marketer with no grants cannot sign in at all, so
 adding one without them would be another dead end.
-`PUT /admin/companies/:id/users/:userId/password` sets a password directly, for an account
-whose mailbox can't receive the invite/reset link (e.g. a reviewer demo login). Only the
-named company's members; audited WITHOUT the password; voids any outstanding invite/reset
-token; refuses any platform admin, so one admin can never take over another's sign-in.
 
 **A company with ZERO workspaces needs a platform admin to rescue it.** `POST
 /workspaces` derives the company from the CALLER'S ACTIVE workspace, so a company

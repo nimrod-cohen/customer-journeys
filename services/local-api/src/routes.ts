@@ -36,6 +36,7 @@ export const ROUTE_TABLE: Readonly<Record<RouteKey, Capability | null>> = {
   'POST /company/users': 'manage_workspace_users',
   'PATCH /company/users': 'manage_workspace_users',
   'DELETE /company/users/:userId': 'manage_workspace_users',
+  'PUT /company/users/:userId/password': 'manage_workspace_users',
   'GET /workspace/settings': 'manage_workspace_users',
   'PUT /workspace/settings': 'manage_workspace_users',
   // Marketers design the emails, so they read the theme; only owners edit it (settings).
@@ -236,7 +237,6 @@ export const ROUTE_TABLE: Readonly<Record<RouteKey, Capability | null>> = {
   'POST /admin/companies/:id/workspaces': 'view_all_workspaces',
   'GET /admin/companies/:id/users': 'view_all_workspaces',
   'POST /admin/companies/:id/users': 'view_all_workspaces',
-  'PUT /admin/companies/:id/users/:userId/password': 'view_all_workspaces',
   'DELETE /admin/companies/:id': 'view_all_workspaces',
   'PATCH /admin/workspaces/:id': 'view_all_workspaces',
   'DELETE /admin/workspaces/:id': 'view_all_workspaces',

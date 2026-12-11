@@ -549,20 +549,29 @@ export const updateMember: Handler = async (ctx, pool, req) => {
 
 const COMPANY_ROLES: ReadonlySet<string> = new Set(['owner', 'marketer', 'accounting']);
 
-/** Resolve the caller's company id (claim first, else the active workspace's company). */
+/**
+ * Resolve the company the caller is ACTING IN: the active workspace's company, else
+ * (no active workspace — an accounting user) the claim's.
+ *
+ * Workspace FIRST, matching `/me`, which names the company on screen. The claim is
+ * the caller's OWN company, so for a platform admin viewing another company's
+ * workspace, claim-first made Company settings → Users show and change the admin's
+ * own company under the viewed company's name — adding people to the wrong company.
+ * For everyone else the active workspace is always inside their company, so the two
+ * agree.
+ */
 async function companyIdForCtx(
   ctx: { readonly companyId?: string | null; readonly workspaceId: string },
   pool: Pool,
 ): Promise<string | null> {
-  if (ctx.companyId) return ctx.companyId;
   if (ctx.workspaceId) {
     const r = await pool.query<{ company_id: string }>(
       'SELECT company_id FROM workspaces WHERE id = $1',
       [ctx.workspaceId],
     );
-    return r.rows[0]?.company_id ?? null;
+    if (r.rows[0]?.company_id) return r.rows[0].company_id;
   }
-  return null;
+  return ctx.companyId ?? null;
 }
 
 /** Count owners remaining in a company (the last-owner guard denominator). */
@@ -780,6 +789,50 @@ export const removeCompanyUser: Handler = async (ctx, pool, req) => {
   await pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [companyId, userId]);
   return ok({ deleted: 1 });
 };
+
+/**
+ * PUT /company/users/:userId/password — an owner sets a member's password directly.
+ * For an account whose mailbox can't receive the invite or reset email (a demo login
+ * handed to Meta's App Review, say), the emailed link is otherwise the only way in.
+ *
+ * Only members of the caller's company (else 404), never a platform admin (no one
+ * takes over the platform's own sign-ins), and any outstanding invite/reset link is
+ * voided so the password set here is the one that holds. A platform admin doing this
+ * in a company they view is a cross-tenant write, so it is audited — never with the
+ * password.
+ */
+export const setCompanyUserPassword: Handler = async (ctx, pool, req) => {
+  const companyId = await companyIdForCtx(ctx, pool);
+  if (!companyId) return ok({ error: 'no active company' }, 400);
+  const userId = String(req.params.userId ?? '');
+  const password = String(asObject(req.body).password ?? '');
+  if (password.length < PASSWORD_MIN_LENGTH) {
+    return ok({ error: `password must be at least ${PASSWORD_MIN_LENGTH} characters` }, 400);
+  }
+  const member = await pool.query('SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2', [
+    companyId,
+    userId,
+  ]);
+  if ((member.rowCount ?? 0) === 0) return ok({ error: 'not a member of this company' }, 404);
+  const admin = await pool.query('SELECT 1 FROM platform_admins WHERE user_id = $1', [userId]);
+  if ((admin.rowCount ?? 0) > 0) return ok({ error: "a platform admin's password can't be set here" }, 403);
+  const updated = await pool.query('UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1', [
+    userId,
+    hashPassword(password),
+  ]);
+  if ((updated.rowCount ?? 0) === 0) return ok({ error: 'not a member of this company' }, 404);
+  await pool.query('UPDATE user_auth_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [userId]);
+  if (ctx.isPlatformAdmin) {
+    await writeAuditEntry(
+      recordCrossTenantAccess(ctx.userId ?? '', ctx.workspaceId || null, 'admin.set_user_password', {
+        company_id: companyId,
+        target_user_id: userId,
+      }),
+    );
+  }
+  return ok({ ok: true });
+};
+const PASSWORD_MIN_LENGTH = 8;
 
 // ---------------------------------------------------------------------------
 // workspace settings (manage_workspace_users) — e.g. lowercase_emails
@@ -7741,49 +7794,6 @@ export const adminAddCompanyUser: Handler = async (ctx, pool, req, deps) => {
 };
 
 /**
- * PUT /admin/companies/:id/users/:userId/password — a platform admin sets a company
- * user's password directly (audited). For an account whose mailbox cannot receive
- * the invite or reset email — a demo login handed to Meta's App Review, say — the
- * emailed link is otherwise the only way in.
- *
- * Scoped to the NAMED company (a user outside it 404s), and it refuses any platform
- * admin: one admin must not be able to take over another's sign-in. Any outstanding
- * invite/reset link is voided, so the password set here is the one that holds. The
- * audit row names who and whom — never the password.
- */
-export const adminSetCompanyUserPassword: Handler = async (ctx, pool, req) => {
-  const companyId = req.params.id!;
-  const userId = req.params.userId!;
-  const password = String(asObject(req.body).password ?? '');
-  if (password.length < ADMIN_PASSWORD_MIN) {
-    return ok({ error: `password must be at least ${ADMIN_PASSWORD_MIN} characters` }, 400);
-  }
-  const member = await pool.query('SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2', [
-    companyId,
-    userId,
-  ]);
-  if ((member.rowCount ?? 0) === 0) return ok({ error: 'not found' }, 404);
-  const admin = await pool.query('SELECT 1 FROM platform_admins WHERE user_id = $1', [userId]);
-  if ((admin.rowCount ?? 0) > 0) {
-    return ok({ error: "a platform admin's password can't be set here" }, 403);
-  }
-  const updated = await pool.query('UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1', [
-    userId,
-    hashPassword(password),
-  ]);
-  if ((updated.rowCount ?? 0) === 0) return ok({ error: 'not found' }, 404);
-  await pool.query('UPDATE user_auth_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [userId]);
-  await writeAuditEntry(
-    recordCrossTenantAccess(ctx.userId ?? '', null, 'admin.set_user_password', {
-      company_id: companyId,
-      target_user_id: userId,
-    }),
-  );
-  return ok({ ok: true });
-};
-const ADMIN_PASSWORD_MIN = 8;
-
-/**
  * DELETE /admin/companies/:id — delete a company (platform admin; audited).
  *
  * By DEFAULT only an EMPTY company can be deleted: a company with workspaces 409s,
@@ -8999,6 +9009,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'POST /company/users': addCompanyUser,
   'PATCH /company/users': updateCompanyUser,
   'DELETE /company/users/:userId': removeCompanyUser,
+  'PUT /company/users/:userId/password': setCompanyUserPassword,
   'GET /workspace/settings': getWorkspaceSettings,
   'GET /workspace/theme-colors': getThemeColors,
   'PUT /workspace/settings': updateWorkspaceSettings,
@@ -9150,7 +9161,6 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'POST /admin/companies/:id/workspaces': adminCreateCompanyWorkspace,
   'GET /admin/companies/:id/users': adminListCompanyUsers,
   'POST /admin/companies/:id/users': adminAddCompanyUser,
-  'PUT /admin/companies/:id/users/:userId/password': adminSetCompanyUserPassword,
   'DELETE /admin/companies/:id': adminDeleteCompany,
   'PATCH /admin/workspaces/:id': adminUpdateWorkspace,
   'DELETE /admin/workspaces/:id': adminDeleteWorkspace,

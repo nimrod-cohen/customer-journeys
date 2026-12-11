@@ -9,8 +9,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useStore } from '../store/store.js';
 import { api, sessionStore } from '../store/session.js';
-import { Button, Card, Field, Input, Select, Badge } from '../ui/kit.js';
-import { askConfirm } from '../ui/dialog.js';
+import { ActionMenu, Button, Card, Field, Input, Select, Badge } from '../ui/kit.js';
+import { askConfirm, askText } from '../ui/dialog.js';
 import { showToast } from '../ui/toast.js';
 
 interface CompanyUser {
@@ -105,6 +105,24 @@ export function CompanyUsersPanel() {
     }
   };
 
+  // Set a member's password directly — for an account whose mailbox can't receive
+  // the invite/reset email (e.g. a demo login for a reviewer). Nothing is emailed.
+  const setPassword = async (u: CompanyUser) => {
+    const password = await askText({
+      title: `Set password for ${u.email}`,
+      label: 'New password (at least 8 characters). Nothing is emailed — pass it on yourself.',
+      confirmLabel: 'Set password',
+      secret: true,
+    });
+    if (password === null) return;
+    try {
+      await api.put(`/company/users/${u.user_id}/password`, { body: { password } });
+      showToast(`Password set for ${u.email}`, { tone: 'success' });
+    } catch (e) {
+      showToast((e as { error?: string })?.error ?? 'could not set the password', { tone: 'error' });
+    }
+  };
+
   return (
     <Card data-testid="company-users-screen" class="p-5">
       <h2 class="text-base font-bold text-ink-900">Users</h2>
@@ -155,17 +173,24 @@ export function CompanyUsersPanel() {
                   {isSelf ? (
                     <span class="text-xs text-stone-400">you</span>
                   ) : (
-                    <Button
-                      data-testid="company-user-remove"
-                      variant="ghost"
-                      size="sm"
-                      class="text-rose-600 hover:bg-rose-50"
-                      disabled={isLastOwner}
-                      title={lockReason}
-                      onClick={() => removeUser(u)}
-                    >
-                      Remove
-                    </Button>
+                    <ActionMenu
+                      data-testid="company-user-actions"
+                      items={[
+                        {
+                          label: 'Set password…',
+                          'data-testid': 'company-user-set-password',
+                          onSelect: () => setPassword(u),
+                        },
+                        {
+                          label: 'Remove',
+                          'data-testid': 'company-user-remove',
+                          danger: true,
+                          disabled: isLastOwner,
+                          ...(lockReason ? { title: lockReason } : {}),
+                          onSelect: () => removeUser(u),
+                        },
+                      ]}
+                    />
                   )}
                 </div>
                 {/* Marketer workspace grants. */}
