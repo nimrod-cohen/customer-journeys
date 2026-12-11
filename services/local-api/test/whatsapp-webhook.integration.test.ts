@@ -63,7 +63,7 @@ describeMaybe('WhatsApp webhooks (real Postgres, real app)', () => {
 
   async function wipe(): Promise<void> {
     for (const ws of [WS_A, WS_B]) {
-      for (const t of ['whatsapp_messages', 'whatsapp_conversations', 'automation_enrollments', 'automations', 'activity_log', 'events', 'segment_change_log', 'segment_memberships', 'profile_features']) {
+      for (const t of ['channel_optouts', 'whatsapp_messages', 'whatsapp_conversations', 'automation_enrollments', 'automations', 'activity_log', 'events', 'segment_change_log', 'segment_memberships', 'profile_features']) {
         await pool.query(`DELETE FROM ${t} WHERE workspace_id = $1`, [ws]);
       }
       await pool.query('DELETE FROM profiles WHERE workspace_id = $1', [ws]);
@@ -153,6 +153,32 @@ describeMaybe('WhatsApp webhooks (real Postgres, real app)', () => {
       contact_name: 'Oliver',
     });
     expect((await one<{ phone: string }>('SELECT phone FROM profiles WHERE workspace_id = $1', [WS_A]))!.phone).toBe('+447700900123');
+  });
+
+  it('a reply of STOP opts the person out of SMS + WhatsApp; START opts them back in', async () => {
+    const optedOut = async () =>
+      count(
+        "SELECT count(*) n FROM channel_optouts o JOIN profiles p ON p.id = o.profile_id WHERE o.workspace_id = $1 AND p.phone = '+972541111111' AND o.medium_group = 'sms_whatsapp'",
+        [WS_A],
+      );
+    await post(textMsg(PN_A, '972541111111', 'wamid.hi', 'hi'));
+    expect(await optedOut()).toBe(0);
+
+    await post(textMsg(PN_A, '972541111111', 'wamid.stop', 'STOP'));
+    expect(await optedOut()).toBe(1);
+    // The message itself is still kept in the chat, and the opt-out is logged.
+    expect(await count("SELECT count(*) n FROM whatsapp_messages WHERE workspace_id = $1 AND body = 'STOP'", [WS_A])).toBe(1);
+    expect(await count("SELECT count(*) n FROM activity_log WHERE workspace_id = $1 AND type = 'whatsapp_opt_out'", [WS_A])).toBe(1);
+    // Email consent is a separate choice: untouched.
+    expect(await count("SELECT count(*) n FROM channel_optouts WHERE workspace_id = $1 AND medium_group = 'email'", [WS_A])).toBe(0);
+
+    // A redelivered STOP changes nothing.
+    await post(textMsg(PN_A, '972541111111', 'wamid.stop', 'STOP'));
+    expect(await count("SELECT count(*) n FROM activity_log WHERE workspace_id = $1 AND type = 'whatsapp_opt_out'", [WS_A])).toBe(1);
+
+    await post(textMsg(PN_A, '972541111111', 'wamid.start', 'start'));
+    expect(await optedOut()).toBe(0);
+    expect(await count("SELECT count(*) n FROM activity_log WHERE workspace_id = $1 AND type = 'whatsapp_opt_in'", [WS_A])).toBe(1);
   });
 
   it('a redelivered webhook changes nothing', async () => {

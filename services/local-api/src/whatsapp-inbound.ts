@@ -8,6 +8,7 @@
 // ON CONFLICT (workspace_id, wamid) DO NOTHING and nothing downstream (event,
 // enrollment, unread count) runs for a duplicate. Order-convergence (inv.3): a status
 // for an outbound message we have not recorded yet upserts a stub the send fills in.
+import { optOutIntent } from './whatsapp-optout.js';
 import type { Pool, PoolClient } from 'pg';
 import {
   classifyWhatsAppWebhook,
@@ -170,6 +171,34 @@ export async function recordInboundMessage(pool: Pool, ws: string, m: WhatsAppIn
        VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::jsonb) RETURNING event_id`,
       [ws, profileId, WHATSAPP_RECEIVED_EVENT, at, JSON.stringify(payload)],
     );
+    // STOP / START by reply: the same opt-out row the preference center writes, in the
+    // same tx, so a redelivery (which never reaches here) cannot apply it twice.
+    const intent = m.type === 'text' ? optOutIntent(m.body) : null;
+    if (intent === 'stop') {
+      await client.query(
+        `INSERT INTO channel_optouts (workspace_id, profile_id, medium_group, updated_at)
+         VALUES ($1, $2, 'sms_whatsapp', now())
+         ON CONFLICT (workspace_id, profile_id, medium_group) DO UPDATE SET updated_at = now()`,
+        [ws, profileId],
+      );
+    } else if (intent === 'start') {
+      await client.query(
+        `DELETE FROM channel_optouts WHERE workspace_id = $1 AND profile_id = $2 AND medium_group = 'sms_whatsapp'`,
+        [ws, profileId],
+      );
+    }
+    if (intent) {
+      await client.query(
+        `INSERT INTO activity_log (workspace_id, profile_id, source, type, outcome, detail)
+         VALUES ($1, $2, 'whatsapp', $3, 'info', $4)`,
+        [
+          ws,
+          profileId,
+          intent === 'stop' ? 'whatsapp_opt_out' : 'whatsapp_opt_in',
+          intent === 'stop' ? 'replied STOP — opted out of SMS and WhatsApp' : 'replied START — opted back in to SMS and WhatsApp',
+        ],
+      );
+    }
     await recomputeFeaturesAndSegments(client, ws, profileId);
     if (created) {
       await logProfileCreated(client, ws, profileId, 'created from an inbound WhatsApp message');
