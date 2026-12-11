@@ -18,6 +18,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.11.1',
+    date: '2026-12-11',
+    changes: ['Fixed: the ⋮ actions menu no longer opens hidden behind the next card or row.'],
+  },
+  {
     version: '1.11.0',
     date: '2026-12-11',
     changes: [

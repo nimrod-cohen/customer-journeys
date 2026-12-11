@@ -18,14 +18,24 @@ const BTN: Record<Variant, string> = {
 /** A small inline spinner (Tailwind animate-spin), inherits the button's color. */
 export function Spinner({ class: cls = '' }: { class?: string }): JSX.Element {
   return (
-    <svg class={`h-4 w-4 shrink-0 animate-spin ${cls}`} viewBox="0 0 24 24" fill="none" data-testid="spinner" aria-hidden="true">
+    <svg
+      class={`h-4 w-4 shrink-0 animate-spin ${cls}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      data-testid="spinner"
+      aria-hidden="true"
+    >
       <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
       <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0a12 12 0 0 0-8 12h4z" />
     </svg>
   );
 }
 
-type ButtonProps = JSX.IntrinsicElements['button'] & { variant?: Variant; size?: 'sm'; loading?: boolean };
+type ButtonProps = JSX.IntrinsicElements['button'] & {
+  variant?: Variant;
+  size?: 'sm';
+  loading?: boolean;
+};
 /**
  * The standard action button. SERVER-CALLING BUTTONS AUTO-LOCK: if `onClick`
  * returns a Promise (i.e. it makes a server request), the button shows a spinner
@@ -114,6 +124,10 @@ export function ActionMenu({
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // The menu is portaled to <body> at a fixed position beside the button: drawn
+  // inside its row, any later card (or a parent with overflow hidden) covered it.
+  const [pos, setPos] = useState<{ top: number; right: number; up: boolean } | null>(null);
 
   useEffect(() => {
     onOpenChange?.(open);
@@ -122,8 +136,14 @@ export function ActionMenu({
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || menuRef.current?.contains(t)) return;
+      setOpen(false);
     };
+    // A fixed menu would drift from its button when the page scrolls or resizes.
+    const close = (): void => setOpen(false);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') setOpen(false);
     };
@@ -132,8 +152,25 @@ export function ActionMenu({
     return () => {
       document.removeEventListener('mousedown', onDoc);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
     };
   }, [open]);
+
+  const toggle = (): void => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const r = ref.current?.getBoundingClientRect();
+    if (r) {
+      // Open upward when the space below can't fit the menu (~ 2.5rem per item).
+      const needed = items.length * 40 + 16;
+      const up = window.innerHeight - r.bottom < needed && r.top > window.innerHeight - r.bottom;
+      setPos({ top: up ? r.top - 4 : r.bottom + 4, right: window.innerWidth - r.right, up });
+    }
+    setOpen(true);
+  };
 
   const select = (item: ActionMenuItem): void => {
     if (item.disabled || pending) return;
@@ -158,7 +195,7 @@ export function ActionMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={label}
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
         class="inline-flex h-8 w-8 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-stone-100 hover:text-ink-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
       >
         <svg viewBox="0 0 24 24" class="h-5 w-5" fill="currentColor" aria-hidden="true">
@@ -167,31 +204,46 @@ export function ActionMenu({
           <circle cx="12" cy="19" r="1.6" />
         </svg>
       </button>
-      {open ? (
-        <div
-          role="menu"
-          class="absolute right-0 z-30 mt-1 min-w-[11rem] overflow-hidden rounded-xl border border-stone-200 bg-surface py-1 shadow-lg"
-        >
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              data-testid={item['data-testid']}
-              disabled={item.disabled || (pending !== null && pending !== item.label)}
-              aria-busy={pending === item.label || undefined}
-              title={item.title}
-              onClick={() => select(item)}
-              class={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                item.danger ? 'text-rose-600 hover:bg-rose-50' : 'text-ink-800 hover:bg-stone-50'
-              }`}
+      {open && pos
+        ? createPortal(
+            <div
+              ref={menuRef}
+              role="menu"
+              style={{
+                position: 'fixed',
+                right: `${pos.right}px`,
+                ...(pos.up
+                  ? { bottom: `${window.innerHeight - pos.top}px` }
+                  : { top: `${pos.top}px` }),
+              }}
+              class="z-[60] min-w-[11rem] overflow-hidden rounded-xl border border-stone-200 bg-surface py-1 shadow-lg"
             >
-              {pending === item.label ? <Spinner class={item.danger ? '' : 'text-stone-500'} /> : null}
-              {item.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {items.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitem"
+                  data-testid={item['data-testid']}
+                  disabled={item.disabled || (pending !== null && pending !== item.label)}
+                  aria-busy={pending === item.label || undefined}
+                  title={item.title}
+                  onClick={() => select(item)}
+                  class={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    item.danger
+                      ? 'text-rose-600 hover:bg-rose-50'
+                      : 'text-ink-800 hover:bg-stone-50'
+                  }`}
+                >
+                  {pending === item.label ? (
+                    <Spinner class={item.danger ? '' : 'text-stone-500'} />
+                  ) : null}
+                  {item.label}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
@@ -200,7 +252,10 @@ export function Input({ class: cls = '', ...rest }: JSX.IntrinsicElements['input
   return <input class={`input ${cls}`} {...rest} />;
 }
 
-export function Textarea({ class: cls = '', ...rest }: JSX.IntrinsicElements['textarea']): JSX.Element {
+export function Textarea({
+  class: cls = '',
+  ...rest
+}: JSX.IntrinsicElements['textarea']): JSX.Element {
   return <textarea class={`textarea ${cls}`} rows={4} {...rest} />;
 }
 
@@ -264,7 +319,11 @@ export function DirectionalTextarea({
   );
 }
 
-export function Select({ class: cls = '', children, ...rest }: JSX.IntrinsicElements['select']): JSX.Element {
+export function Select({
+  class: cls = '',
+  children,
+  ...rest
+}: JSX.IntrinsicElements['select']): JSX.Element {
   return (
     <select class={`select ${cls}`} {...rest}>
       {children}
@@ -292,7 +351,11 @@ export function Field({
   );
 }
 
-export function Card({ class: cls = '', children, ...rest }: JSX.IntrinsicElements['div']): JSX.Element {
+export function Card({
+  class: cls = '',
+  children,
+  ...rest
+}: JSX.IntrinsicElements['div']): JSX.Element {
   return (
     <div class={`card ${cls}`} {...rest}>
       {children}
@@ -321,7 +384,9 @@ export function PageHeader({
   // centered. Right side stacks back-link first, then actions. On narrow screens
   // the whole header reflows into a column.
   return (
-    <header class={`${compact ? 'mb-3' : 'mb-6'} flex flex-col gap-3 sm:grid sm:[grid-template-columns:minmax(0,1fr)_max-content] sm:items-center sm:gap-4`}>
+    <header
+      class={`${compact ? 'mb-3' : 'mb-6'} flex flex-col gap-3 sm:grid sm:[grid-template-columns:minmax(0,1fr)_max-content] sm:items-center sm:gap-4`}
+    >
       <div class="min-w-0">
         <h1 class="text-xl font-bold text-ink-950 sm:text-2xl">{title}</h1>
         {subtitle ? <p class="mt-1 text-sm text-stone-500">{subtitle}</p> : null}
@@ -344,7 +409,11 @@ const BADGE: Record<Tone, string> = {
   danger: 'badge-danger',
 };
 
-export function Badge({ tone = 'neutral', children, ...rest }: JSX.IntrinsicElements['span'] & { tone?: Tone }): JSX.Element {
+export function Badge({
+  tone = 'neutral',
+  children,
+  ...rest
+}: JSX.IntrinsicElements['span'] & { tone?: Tone }): JSX.Element {
   return (
     <span class={BADGE[tone]} {...rest}>
       <span class="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
@@ -375,10 +444,18 @@ export function Switch({
   tone?: 'brand' | 'emerald' | 'rose';
   size?: 'sm' | 'md';
   title?: string;
-} & Omit<JSX.IntrinsicElements['input'], 'onChange' | 'checked' | 'type' | 'size' | 'disabled'>): JSX.Element {
-  const on = { brand: 'peer-checked:bg-brand-500', emerald: 'peer-checked:bg-emerald-500', rose: 'peer-checked:bg-rose-500' }[tone];
+} & Omit<
+  JSX.IntrinsicElements['input'],
+  'onChange' | 'checked' | 'type' | 'size' | 'disabled'
+>): JSX.Element {
+  const on = {
+    brand: 'peer-checked:bg-brand-500',
+    emerald: 'peer-checked:bg-emerald-500',
+    rose: 'peer-checked:bg-rose-500',
+  }[tone];
   const track = size === 'sm' ? 'h-5 w-9' : 'h-6 w-11';
-  const knob = size === 'sm' ? 'h-4 w-4 peer-checked:translate-x-4' : 'h-5 w-5 peer-checked:translate-x-5';
+  const knob =
+    size === 'sm' ? 'h-4 w-4 peer-checked:translate-x-4' : 'h-5 w-5 peer-checked:translate-x-5';
   return (
     <label class="relative inline-flex shrink-0 cursor-pointer items-center" title={title}>
       <input
@@ -389,8 +466,12 @@ export function Switch({
         onChange={(e) => onChange((e.target as HTMLInputElement).checked)}
         {...rest}
       />
-      <span class={`${track} rounded-full bg-stone-300 transition-colors peer-focus:ring-2 peer-focus:ring-brand-400/40 ${on}`} />
-      <span class={`absolute left-0.5 top-0.5 ${knob} rounded-full bg-surface shadow transition-transform`} />
+      <span
+        class={`${track} rounded-full bg-stone-300 transition-colors peer-focus:ring-2 peer-focus:ring-brand-400/40 ${on}`}
+      />
+      <span
+        class={`absolute left-0.5 top-0.5 ${knob} rounded-full bg-surface shadow transition-transform`}
+      />
     </label>
   );
 }
@@ -398,14 +479,22 @@ export function Switch({
 /** Map a free-text status to a badge tone (sensible defaults across screens). */
 export function toneFor(status: string | undefined | null): Tone {
   const s = (status ?? '').toLowerCase();
-  if (['active', 'sent', 'verified', 'true', 'found', 'ok', 'completed', 'success'].some((k) => s.includes(k)))
+  if (
+    ['active', 'sent', 'verified', 'true', 'found', 'ok', 'completed', 'success'].some((k) =>
+      s.includes(k),
+    )
+  )
     return 'success';
-  if (['pending', 'warming', 'draft', 'sending', 'onboarding', 'scheduled', 'paused'].some((k) => s.includes(k)))
+  if (
+    ['pending', 'warming', 'draft', 'sending', 'onboarding', 'scheduled', 'paused'].some((k) =>
+      s.includes(k),
+    )
+  )
     return 'warn';
   if (s === 'archived') return 'neutral';
   if (
-    ['suspended', 'failed', 'bounce', 'complained', 'mismatch', 'false', 'error', 'refuse'].some((k) =>
-      s.includes(k),
+    ['suspended', 'failed', 'bounce', 'complained', 'mismatch', 'false', 'error', 'refuse'].some(
+      (k) => s.includes(k),
     )
   )
     return 'danger';
@@ -458,9 +547,22 @@ export function Sparkline({
   const line = n ? `M${pts.join(' L')}` : '';
   const area = n ? `M0,${H} L${pts.join(' L')} L${W},${H} Z` : '';
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" class={`block w-full ${cls}`} style={{ height: `${H}px` }} aria-hidden="true">
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      preserveAspectRatio="none"
+      class={`block w-full ${cls}`}
+      style={{ height: `${H}px` }}
+      aria-hidden="true"
+    >
       <path d={area} fill={stroke} opacity={0.12} />
-      <path d={line} fill="none" stroke={stroke} stroke-width={1.5} vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+      <path
+        d={line}
+        fill="none"
+        stroke={stroke}
+        stroke-width={1.5}
+        vector-effect="non-scaling-stroke"
+        stroke-linejoin="round"
+      />
     </svg>
   );
 }
@@ -537,7 +639,13 @@ export function Drawer({
             onClick={onClose}
             class="-mr-1 rounded-lg p-1.5 text-stone-400 transition hover:bg-stone-100 hover:text-ink-900"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-5 w-5">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              class="h-5 w-5"
+            >
               <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
             </svg>
           </button>
@@ -608,7 +716,10 @@ export function Pagination({
 
   const btn = 'min-w-8 rounded-md border px-2 py-1 text-sm transition-colors disabled:opacity-40';
   return (
-    <div data-testid={testid} class={cls ?? 'mt-4 flex flex-wrap items-center justify-between gap-3'}>
+    <div
+      data-testid={testid}
+      class={cls ?? 'mt-4 flex flex-wrap items-center justify-between gap-3'}
+    >
       <span data-testid={`${testid}-summary`} class="text-xs text-stone-500">
         {from.toLocaleString()}–{to.toLocaleString()} of {total.toLocaleString()}
       </span>
@@ -633,7 +744,9 @@ export function Pagination({
                   data-page={n}
                   aria-current={n === page ? 'page' : undefined}
                   class={`${btn} ${
-                    n === page ? 'border-brand-500 bg-brand-500 font-semibold text-white' : 'border-stone-300 hover:border-brand-400'
+                    n === page
+                      ? 'border-brand-500 bg-brand-500 font-semibold text-white'
+                      : 'border-stone-300 hover:border-brand-400'
                   }`}
                   onClick={() => onPage(n)}
                 >
