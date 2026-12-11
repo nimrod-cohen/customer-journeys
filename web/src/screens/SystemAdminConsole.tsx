@@ -8,6 +8,7 @@ import { api, switchWorkspace } from '../store/session.js';
 import { navigate } from '../router.js';
 import { Badge, Button, Card, Field, Input, PageHeader, Select, Switch, toneFor } from '../ui/kit.js';
 import { showToast } from '../ui/toast.js';
+import { formatDateTime } from '../ui/datetime.js';
 
 interface AdminWorkspace {
   id: string;
@@ -120,6 +121,7 @@ export function SystemAdminConsole() {
     email: string;
     name: string | null;
     role: string;
+    last_login_at: string | null;
   }
   const [usersFor, setUsersFor] = useState<string | null>(null);
   const [users, setUsers] = useState<CompanyUser[]>([]);
@@ -350,6 +352,9 @@ export function SystemAdminConsole() {
                       <li data-testid="admin-company-user" key={u.user_id} class="flex items-center gap-2">
                         <span class="text-ink-900">{u.email}</span>
                         <Badge tone={u.role === 'owner' ? 'success' : 'neutral'}>{u.role}</Badge>
+                        <span data-testid="admin-company-user-last-login" class="text-xs text-stone-400">
+                          {u.last_login_at ? `Last login ${formatDateTime(u.last_login_at)}` : 'Never logged in'}
+                        </span>
                       </li>
                     ))}
                   </ul>

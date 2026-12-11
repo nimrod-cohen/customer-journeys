@@ -102,7 +102,12 @@ export async function devLogin(
   } else {
     active = memberships[0]?.workspaceId ?? null;
   }
-  return sessionFor(pool, sub, active, company, memberships, isPlatformAdmin, 200);
+  const session = await sessionFor(pool, sub, active, company, memberships, isPlatformAdmin, 200);
+  // Record the sign-in only once it actually succeeded (a 403 is not a login).
+  if (session.status === 200) {
+    await pool.query('UPDATE users SET last_login_at = now() WHERE id = $1', [sub]);
+  }
+  return session;
 }
 
 /**

@@ -12,12 +12,15 @@ import { api, sessionStore } from '../store/session.js';
 import { ActionMenu, Button, Card, Field, Input, Select, Badge } from '../ui/kit.js';
 import { askConfirm, askText } from '../ui/dialog.js';
 import { showToast } from '../ui/toast.js';
+import { formatDateTime } from '../ui/datetime.js';
 
 interface CompanyUser {
   readonly user_id: string;
   readonly email: string;
   readonly name: string | null;
   readonly role: 'owner' | 'marketer' | 'accounting';
+  /** ISO time of their last successful sign-in; null = never signed in. */
+  readonly last_login_at: string | null;
   readonly workspace_ids: string[];
 }
 interface WorkspaceLite {
@@ -152,6 +155,9 @@ export function CompanyUsersPanel() {
                 <div class="min-w-[12rem] flex-1">
                   <div class="font-medium text-ink-900">{u.email}</div>
                   {u.name ? <div class="text-xs text-stone-500">{u.name}</div> : null}
+                  <div data-testid="company-user-last-login" class="text-xs text-stone-400">
+                    {u.last_login_at ? `Last login ${formatDateTime(u.last_login_at)}` : 'Never logged in'}
+                  </div>
                 </div>
                 <Badge data-testid="company-user-role-badge" tone={roleTone(u.role)}>
                   {ROLE_LABEL[u.role]}
