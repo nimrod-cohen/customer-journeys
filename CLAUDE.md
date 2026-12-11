@@ -257,6 +257,10 @@ pure parsing in `@cdp/channels` `whatsapp-webhook.ts`).
   bumps the conversation (`last_inbound_at` = the 24h-window clock), and records a
   **`whatsapp_message_received` event** in the same tx, so segments and event-triggered
   automations react to replies with no new trigger kind.
+- **A bare STOP / הסר reply opts out of `sms_whatsapp`; START / התחל opts back in**
+  (`whatsapp-optout.ts`, in the same tx as the message, logged `whatsapp_opt_out`/`_in`).
+  Only the keyword ALONE counts — a sentence containing "stop" is a conversation, not
+  a command. Email consent is untouched.
 - **Statuses only move UP** (`received<pending<sent<delivered<read<failed`), never touch
   an inbound row, and a status for a send we haven't recorded yet lands as an outbound
   STUB that the send's own upsert fills in, keeping the status (inv.3).

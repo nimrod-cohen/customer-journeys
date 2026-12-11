@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.12.0',
+    date: '2026-12-11',
+    changes: [
+      'Customers who reply STOP (or הסר) on WhatsApp are now opted out of SMS and WhatsApp automatically; replying START opts them back in. It shows in the Activity log.',
+    ],
+  },
+  {
     version: '1.11.1',
     date: '2026-12-11',
     changes: ['Fixed: the ⋮ actions menu no longer opens hidden behind the next card or row.'],
