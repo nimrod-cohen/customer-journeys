@@ -22,7 +22,7 @@ import {
 import { appendTemplateHistory, getTemplateHistory, parseHistoryAppend } from './template-history.js';
 import type { Pool, PoolClient } from 'pg';
 import { promises as dns } from 'node:dns';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { sendInvite } from './system-auth.js';
 import {
   createSesClient,
@@ -65,6 +65,10 @@ import {
   createWhatsAppTemplate,
   fetchWhatsAppPhoneNumber,
   subscribeAppToWaba,
+  exchangeEmbeddedSignupCode,
+  whatsAppNumberNeedsRegistration,
+  registerWhatsAppNumber,
+  DEFAULT_META_API_VERSION,
   deleteWhatsAppTemplate,
   normalizePhone,
   resolveChannelProvider,
@@ -2024,10 +2028,25 @@ async function workspaceWhatsappRow(pool: Pool, workspaceId: string): Promise<Wo
 
 const decryptToken = (t: string): string => (isEncryptedSecret(t) ? decryptSecret(t) : t);
 
+/**
+ * What "Connect with Facebook" needs from the deployment: our Meta app's id + secret
+ * and the id of the Embedded Signup configuration made in the app dashboard. Null
+ * unless all three are set, which hides the button and turns the route off.
+ */
+function embeddedSignupFromEnv(): { appId: string; appSecret: string; configId: string } | null {
+  const appId = process.env.META_APP_ID?.trim();
+  const appSecret = process.env.META_APP_SECRET?.trim();
+  const configId = process.env.META_EMBEDDED_SIGNUP_CONFIG_ID?.trim();
+  return appId && appSecret && configId ? { appId, appSecret, configId } : null;
+}
+
 /** GET /workspace/whatsapp — this workspace's WhatsApp settings (NEVER the token). */
 export const getWorkspaceWhatsapp: Handler = async (ctx, pool) => {
+  const es = embeddedSignupFromEnv();
+  // Public values only (they are in the Facebook window's URL anyway); never the secret.
+  const signup = es ? { embedded_signup: { app_id: es.appId, config_id: es.configId, api_version: DEFAULT_META_API_VERSION } } : {};
   const c = await workspaceWhatsappRow(pool, ctx.workspaceId);
-  if (!c) return ok({ configured: false });
+  if (!c) return ok({ configured: false, ...signup });
   return ok({
     configured: true,
     phone_number_id: c.phone_number_id,
@@ -2039,8 +2058,91 @@ export const getWorkspaceWhatsapp: Handler = async (ctx, pool) => {
     enabled: c.enabled,
     webhook_subscribed_at: c.webhook_subscribed_at,
     has_token: true,
+    ...signup,
   });
 };
+
+const NUMBER_TAKEN = 'This phone number is already connected to another workspace.';
+
+/** Is this number connected to a DIFFERENT workspace? (It is the inbound routing key.) */
+async function whatsappNumberTaken(pool: Pool, workspaceId: string, phoneNumberId: string): Promise<boolean> {
+  const { rows } = await pool.query(
+    'SELECT 1 FROM workspace_whatsapp_config WHERE phone_number_id = $1 AND workspace_id <> $2',
+    [phoneNumberId, workspaceId],
+  );
+  return rows.length > 0;
+}
+
+interface WhatsappConnection {
+  readonly phoneNumberId: string;
+  readonly wabaId: string;
+  /** Plaintext, for the checks against Meta. */
+  readonly accessToken: string;
+  /** What to store: a fresh envelope, or the existing one when the token is unchanged. */
+  readonly storedToken: string;
+  readonly apiVersion: string | null;
+  readonly defaultCountry: string | null;
+  /** Embedded Signup only: also register the number for the Cloud API when Meta says it isn't. */
+  readonly register?: boolean;
+}
+
+/**
+ * The one way a WhatsApp number gets connected, shared by the manual form and
+ * "Connect with Facebook": prove the setup against Meta (number lookup, webhook
+ * subscription, and registration when asked), THEN write. Any refusal is a 400
+ * carrying Meta's reason with nothing written.
+ */
+async function connectWorkspaceWhatsapp(
+  pool: Pool,
+  workspaceId: string,
+  c: WhatsappConnection,
+  graphHttp: LocalApiDeps['graphHttp'],
+): Promise<HandlerResponse | null> {
+  const account = { phoneNumberId: c.phoneNumberId, wabaId: c.wabaId, accessToken: c.accessToken, apiVersion: c.apiVersion };
+  let info;
+  let pin: string | null = null;
+  try {
+    info = await fetchWhatsAppPhoneNumber(account, graphHttp);
+    await subscribeAppToWaba(account, graphHttp);
+    if (c.register && (await whatsAppNumberNeedsRegistration(account, graphHttp))) {
+      pin = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      await registerWhatsAppNumber(account, pin, graphHttp);
+    }
+  } catch (e) {
+    return ok({ error: (e as Error).message }, 400);
+  }
+
+  try {
+    // The PIN is only ever SET here: a save that registers nothing keeps the stored one.
+    await pool.query(
+      `INSERT INTO workspace_whatsapp_config
+         (workspace_id, phone_number_id, waba_id, access_token, api_version, default_country,
+          display_phone_number, verified_name, two_step_pin, enabled, webhook_subscribed_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,now(),now())
+       ON CONFLICT (workspace_id) DO UPDATE SET
+         phone_number_id = $2, waba_id = $3, access_token = $4, api_version = $5, default_country = $6,
+         display_phone_number = $7, verified_name = $8,
+         two_step_pin = COALESCE($9, workspace_whatsapp_config.two_step_pin),
+         enabled = true, webhook_subscribed_at = now(), updated_at = now()`,
+      [
+        workspaceId,
+        c.phoneNumberId,
+        c.wabaId,
+        c.storedToken,
+        c.apiVersion,
+        c.defaultCountry,
+        info.displayPhoneNumber,
+        info.verifiedName,
+        pin ? encryptSecret(pin) : null,
+      ],
+    );
+  } catch (e) {
+    // Lost a race for the same number with another workspace.
+    if ((e as { code?: string }).code === '23505') return ok({ error: NUMBER_TAKEN }, 409);
+    throw e;
+  }
+  return null;
+}
 
 /**
  * PUT /workspace/whatsapp — connect (or update) this workspace's WhatsApp number.
@@ -2066,50 +2168,69 @@ export const putWorkspaceWhatsapp: Handler = async (ctx, pool, req, deps) => {
   const existing = await workspaceWhatsappRow(pool, ctx.workspaceId);
   const plainToken = token || (existing ? decryptToken(existing.access_token) : '');
   if (!plainToken) return ok({ error: 'An access token is required.' }, 400);
+  if (await whatsappNumberTaken(pool, ctx.workspaceId, phoneNumberId)) return ok({ error: NUMBER_TAKEN }, 409);
 
-  const owner = await pool.query<{ workspace_id: string }>(
-    'SELECT workspace_id FROM workspace_whatsapp_config WHERE phone_number_id = $1 AND workspace_id <> $2',
-    [phoneNumberId, ctx.workspaceId],
+  const failed = await connectWorkspaceWhatsapp(
+    pool,
+    ctx.workspaceId,
+    {
+      phoneNumberId,
+      wabaId,
+      accessToken: plainToken,
+      storedToken: token ? encryptSecret(token) : existing!.access_token,
+      apiVersion,
+      defaultCountry: rawCountry || null,
+    },
+    deps.graphHttp,
   );
-  if (owner.rows.length) return ok({ error: 'This phone number is already connected to another workspace.' }, 409);
+  return failed ?? getWorkspaceWhatsapp(ctx, pool, req, deps);
+};
 
-  const account = { phoneNumberId, wabaId, accessToken: plainToken, apiVersion };
-  let info;
+/**
+ * POST /workspace/whatsapp/embedded-signup — "Connect with Facebook". The customer
+ * chose their business and number in Meta's own window; the browser sends the
+ * one-time `code` plus the ids Meta reported. The code is traded for a token HERE
+ * (it needs our app secret), and the ids are only trusted as far as that token can
+ * reach them: the same number lookup + subscription as a manual save run with it, so
+ * naming someone else's number fails at Meta. A number new to the Cloud API is also
+ * registered, under a random two-step PIN we keep (encrypted) so it is not lost.
+ */
+export const postWorkspaceWhatsappEmbeddedSignup: Handler = async (ctx, pool, req, deps) => {
+  const es = embeddedSignupFromEnv();
+  if (!es) return ok({ error: 'Connect with Facebook is not set up on this deployment.' }, 400);
+  const b = asObject(req.body);
+  const trimmed = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+  const code = trimmed(b.code);
+  const phoneNumberId = trimmed(b.phone_number_id);
+  const wabaId = trimmed(b.waba_id);
+  if (!code || !phoneNumberId || !wabaId) {
+    return ok({ error: 'Facebook did not return a phone number. Please try connecting again.' }, 400);
+  }
+  // Checked before the code is spent: a code works once.
+  if (await whatsappNumberTaken(pool, ctx.workspaceId, phoneNumberId)) return ok({ error: NUMBER_TAKEN }, 409);
+
+  let token: string;
   try {
-    info = await fetchWhatsAppPhoneNumber(account, deps.graphHttp);
-    await subscribeAppToWaba(account, deps.graphHttp);
+    token = await exchangeEmbeddedSignupCode({ appId: es.appId, appSecret: es.appSecret, code }, deps.graphHttp);
   } catch (e) {
     return ok({ error: (e as Error).message }, 400);
   }
-
-  try {
-    await pool.query(
-      `INSERT INTO workspace_whatsapp_config
-         (workspace_id, phone_number_id, waba_id, access_token, api_version, default_country,
-          display_phone_number, verified_name, enabled, webhook_subscribed_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,now(),now())
-       ON CONFLICT (workspace_id) DO UPDATE SET
-         phone_number_id = $2, waba_id = $3, access_token = $4, api_version = $5, default_country = $6,
-         display_phone_number = $7, verified_name = $8, enabled = true, webhook_subscribed_at = now(), updated_at = now()`,
-      [
-        ctx.workspaceId,
-        phoneNumberId,
-        wabaId,
-        token ? encryptSecret(token) : existing!.access_token,
-        apiVersion,
-        rawCountry || null,
-        info.displayPhoneNumber,
-        info.verifiedName,
-      ],
-    );
-  } catch (e) {
-    // Lost a race for the same number with another workspace.
-    if ((e as { code?: string }).code === '23505') {
-      return ok({ error: 'This phone number is already connected to another workspace.' }, 409);
-    }
-    throw e;
-  }
-  return getWorkspaceWhatsapp(ctx, pool, req, deps);
+  const existing = await workspaceWhatsappRow(pool, ctx.workspaceId);
+  const failed = await connectWorkspaceWhatsapp(
+    pool,
+    ctx.workspaceId,
+    {
+      phoneNumberId,
+      wabaId,
+      accessToken: token,
+      storedToken: encryptSecret(token),
+      apiVersion: existing?.api_version ?? null,
+      defaultCountry: existing?.default_country ?? null,
+      register: true,
+    },
+    deps.graphHttp,
+  );
+  return failed ?? getWorkspaceWhatsapp(ctx, pool, req, deps);
 };
 
 /**
@@ -9051,6 +9172,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'GET /profiles/:id/whatsapp': getProfileWhatsapp,
   'POST /profiles/:id/whatsapp/messages': sendProfileWhatsappMessage,
   'PUT /workspace/whatsapp': putWorkspaceWhatsapp,
+  'POST /workspace/whatsapp/embedded-signup': postWorkspaceWhatsappEmbeddedSignup,
   'DELETE /workspace/whatsapp': deleteWorkspaceWhatsapp,
   'GET /whatsapp/templates': listWhatsappTemplates,
   'POST /whatsapp/templates': createWhatsappTemplate,

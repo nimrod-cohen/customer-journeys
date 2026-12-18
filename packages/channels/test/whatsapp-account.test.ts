@@ -3,6 +3,9 @@ import {
   fetchWhatsAppPhoneNumber,
   subscribeAppToWaba,
   downloadWhatsAppMedia,
+  exchangeEmbeddedSignupCode,
+  whatsAppNumberNeedsRegistration,
+  registerWhatsAppNumber,
   DEFAULT_META_API_VERSION,
   type GraphHttpClient,
 } from '../src/index.js';
@@ -98,5 +101,60 @@ describe('downloadWhatsAppMedia', () => {
     await expect(downloadWhatsAppMedia({ accessToken: 't' }, 'M', bad.http, bin().http)).rejects.toThrow('media not found');
     const ok = fakeGraph([{ status: 200, body: JSON.stringify({ url: 'https://x' }) }]);
     await expect(downloadWhatsAppMedia({ accessToken: 't' }, 'M', ok.http, bin(403).http)).rejects.toThrow('HTTP 403');
+  });
+});
+
+// ── Embedded Signup ("Connect with Facebook") ────────────────────────────────
+describe('exchangeEmbeddedSignupCode', () => {
+  const app = { appId: 'APP1', appSecret: 'shh', code: 'CODE9' };
+
+  it('trades the code for a token with our app id + secret', async () => {
+    const { http, calls } = fakeGraph([{ status: 200, body: '{"access_token":"EAAbiz","token_type":"bearer"}' }]);
+    expect(await exchangeEmbeddedSignupCode(app, http)).toBe('EAAbiz');
+    expect(calls[0]!.method).toBe('GET');
+    expect(calls[0]!.url).toBe(
+      `https://graph.facebook.com/${DEFAULT_META_API_VERSION}/oauth/access_token?client_id=APP1&client_secret=shh&code=CODE9`,
+    );
+    expect(calls[0]!.headers.Authorization).toBeUndefined();
+  });
+
+  it("throws Meta's reason, never the secret", async () => {
+    const { http } = fakeGraph([{ status: 400, body: '{"error":{"message":"This authorization code has expired."}}' }]);
+    const err = await exchangeEmbeddedSignupCode(app, http).catch((e: Error) => e);
+    expect((err as Error).message).toContain('authorization code has expired');
+    expect((err as Error).message).not.toContain('shh');
+  });
+
+  it('throws when Meta answers 200 without a token', async () => {
+    const { http } = fakeGraph([{ status: 200, body: '{}' }]);
+    await expect(exchangeEmbeddedSignupCode(app, http)).rejects.toThrow(/no access token/);
+  });
+});
+
+describe('whatsAppNumberNeedsRegistration', () => {
+  it('is false only when Meta says the number is already on the Cloud API', async () => {
+    const on = fakeGraph([{ status: 200, body: '{"platform_type":"CLOUD_API","id":"1055"}' }]);
+    expect(await whatsAppNumberNeedsRegistration(cfg, on.http)).toBe(false);
+    expect(on.calls[0]!.url).toBe(`https://graph.facebook.com/${DEFAULT_META_API_VERSION}/1055?fields=platform_type`);
+
+    expect(await whatsAppNumberNeedsRegistration(cfg, fakeGraph([{ status: 200, body: '{"platform_type":"NOT_APPLICABLE"}' }]).http)).toBe(true);
+    // An unreadable status must not skip registration: an unregistered number cannot send.
+    expect(await whatsAppNumberNeedsRegistration(cfg, fakeGraph([{ status: 400, body: '{}' }]).http)).toBe(true);
+  });
+});
+
+describe('registerWhatsAppNumber', () => {
+  it('POSTs the register call with the PIN', async () => {
+    const { http, calls } = fakeGraph([{ status: 200, body: '{"success":true}' }]);
+    await registerWhatsAppNumber(cfg, '482913', http);
+    expect(calls[0]!.method).toBe('POST');
+    expect(calls[0]!.url).toBe(`https://graph.facebook.com/${DEFAULT_META_API_VERSION}/1055/register`);
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ messaging_product: 'whatsapp', pin: '482913' });
+    expect(calls[0]!.headers.Authorization).toBe('Bearer EAAtok');
+  });
+
+  it("throws Meta's reason on failure", async () => {
+    const { http } = fakeGraph([{ status: 400, body: '{"error":{"message":"Two-step verification PIN mismatch"}}' }]);
+    await expect(registerWhatsAppNumber(cfg, '482913', http)).rejects.toThrow(/PIN mismatch/);
   });
 });

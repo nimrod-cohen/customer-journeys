@@ -144,6 +144,7 @@ Sending already works; these close the gaps:
 2. Set the webhook URL `https://journeys.on-grow.com/webhooks/whatsapp` with the verify token, and subscribe the `messages` field.
 3. **Tokens must be issued for OUR app.** `POST /<waba>/subscribed_apps` subscribes the app the token belongs to. A token the customer creates in their own Meta app would route their webhooks to *their* app, and no reply would ever reach us.
    - **Now: partner sharing.** The customer opens Meta Business Manager → Partners and shares their WhatsApp Business Account with OUR business. We create a System User token on our side, for our app, and paste it into their workspace's WhatsApp tab.
+   - **Built in v1.14.0 (Tech Provider granted 2026-12-18): Embedded Signup.** Needs the Fly secrets `META_APP_ID` and `META_EMBEDDED_SIGNUP_CONFIG_ID` (a configuration made in the app's Embedded Signup Builder), and `journeys.on-grow.com` allowed for the JavaScript SDK under Facebook Login for Business. Original note:
    - **Later: Embedded Signup.** A "Connect with Facebook" button that does this self-serve. It needs our app approved as a Meta **Tech Provider** (business verification + App Review for `whatsapp_business_messaging` / `whatsapp_business_management`). Start that process in parallel; it takes days to weeks.
 ## Open questions
 

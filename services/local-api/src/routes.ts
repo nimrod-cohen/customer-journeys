@@ -60,6 +60,7 @@ export const ROUTE_TABLE: Readonly<Record<RouteKey, Capability | null>> = {
   'DELETE /company/channel-config': 'manage_sending_domain',
   'GET /workspace/whatsapp': 'manage_sending_domain',
   'PUT /workspace/whatsapp': 'manage_sending_domain',
+  'POST /workspace/whatsapp/embedded-signup': 'manage_sending_domain',
   'DELETE /workspace/whatsapp': 'manage_sending_domain',
   // WhatsApp message templates (managed in Asset management by marketers).
   'GET /whatsapp/templates': 'manage_content',
