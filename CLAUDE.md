@@ -227,6 +227,18 @@ Each workspace connects its OWN WhatsApp Business number to our ONE platform Met
   checks the token + id, and `POST /<waba>/subscribed_apps` routes the account's
   webhooks to our app. Either failing is a 400 carrying Meta's reason, nothing written.
   The WABA id is therefore required.
+- **"Connect with Facebook" (Meta Embedded Signup) is the self-serve way in**
+  (`POST /workspace/whatsapp/embedded-signup`, `web/src/whatsapp/embedded-signup.ts`).
+  The browser gets a one-time code plus the ids the customer picked; the SERVER trades
+  the code for the token (it needs `META_APP_SECRET`). The ids come from the browser,
+  so they are trusted only as far as that token reaches: the same lookup +
+  subscription as a manual save run with it (`connectWorkspaceWhatsapp`, the one
+  write path for both). A number not yet on the Cloud API is also REGISTERED, under a
+  random two-step PIN kept encrypted in `two_step_pin` — a save that registers nothing
+  never clears it. Offered only when `META_APP_ID`, `META_APP_SECRET` and
+  `META_EMBEDDED_SIGNUP_CONFIG_ID` are all set; otherwise the tab shows the by-hand
+  form (partner sharing), which stays as the fallback. Facebook's script is loaded
+  BEFORE the click, or the browser blocks the window as a popup.
 - **Disconnecting leaves the WABA subscription in place** — one WABA can hold several
   numbers, possibly connected to other workspaces.
 - **Every reader uses the workspace row, with no company fallback**: the dispatcher's

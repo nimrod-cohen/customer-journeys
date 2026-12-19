@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.14.0',
+    date: '2026-12-18',
+    changes: [
+      'Connecting WhatsApp is now one button: in Workspace settings → WhatsApp, click "Connect with Facebook", sign in, choose your business and phone number, and it connects itself. No more sharing your account with us and waiting for a token.',
+    ],
+  },
+  {
     version: '1.13.0',
     date: '2026-12-11',
     changes: [

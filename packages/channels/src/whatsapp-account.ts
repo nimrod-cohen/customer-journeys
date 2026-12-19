@@ -86,6 +86,69 @@ export async function subscribeAppToWaba(
   if (!ok) throw new Error('Meta WhatsApp webhook subscription: Meta did not confirm the subscribe');
 }
 
+// ── Embedded Signup ("Connect with Facebook") ────────────────────────────────
+// The customer picks their business + number in Meta's own window; the browser gets a
+// one-time CODE, which only our server (holding the app secret) can trade for a token
+// that acts on that customer's account for OUR app.
+
+export interface EmbeddedSignupExchange {
+  readonly appId: string;
+  readonly appSecret: string;
+  readonly code: string;
+  readonly apiUrl?: string | null;
+  readonly apiVersion?: string | null;
+}
+
+/** Trade the signup code for the customer's access token. Throws Meta's reason. */
+export async function exchangeEmbeddedSignupCode(
+  x: EmbeddedSignupExchange,
+  http: GraphHttpClient = fetchGraphHttpClient(),
+): Promise<string> {
+  const q = `client_id=${encodeURIComponent(x.appId)}&client_secret=${encodeURIComponent(x.appSecret)}&code=${encodeURIComponent(x.code)}`;
+  const base = root({ phoneNumberId: '', wabaId: '', accessToken: '', apiUrl: x.apiUrl ?? null, apiVersion: x.apiVersion ?? null });
+  const res = await http.request('GET', `${base}/oauth/access_token?${q}`, { 'Content-Type': 'application/json' }, null, TIMEOUT_MS);
+  // graphError carries Meta's message or the status only: never the URL, which holds the secret.
+  if (res.status < 200 || res.status >= 300) throw graphError('sign-in', res.status, res.body);
+  let token: string | null = null;
+  try {
+    token = str((JSON.parse(res.body) as { access_token?: unknown }).access_token);
+  } catch {
+    /* handled below */
+  }
+  if (!token) throw new Error('Meta WhatsApp sign-in: no access token returned');
+  return token;
+}
+
+/**
+ * Must we register this number before it can send? Only a number Meta reports as
+ * already on the Cloud API is skipped; an unreadable answer registers, because a
+ * number left unregistered cannot send at all.
+ */
+export async function whatsAppNumberNeedsRegistration(
+  cfg: WhatsAppAccountConfig,
+  http: GraphHttpClient = fetchGraphHttpClient(),
+): Promise<boolean> {
+  try {
+    const url = `${root(cfg)}/${encodeURIComponent(cfg.phoneNumberId)}?fields=platform_type`;
+    const res = await http.request('GET', url, headers(cfg), null, TIMEOUT_MS);
+    if (res.status < 200 || res.status >= 300) return true;
+    return (JSON.parse(res.body) as { platform_type?: unknown }).platform_type !== 'CLOUD_API';
+  } catch {
+    return true;
+  }
+}
+
+/** Register the number for the Cloud API; `pin` becomes its two-step verification PIN. */
+export async function registerWhatsAppNumber(
+  cfg: WhatsAppAccountConfig,
+  pin: string,
+  http: GraphHttpClient = fetchGraphHttpClient(),
+): Promise<void> {
+  const url = `${root(cfg)}/${encodeURIComponent(cfg.phoneNumberId)}/register`;
+  const res = await http.request('POST', url, headers(cfg), JSON.stringify({ messaging_product: 'whatsapp', pin }), TIMEOUT_MS);
+  if (res.status < 200 || res.status >= 300) throw graphError('number registration', res.status, res.body);
+}
+
 // ── Media download ───────────────────────────────────────────────────────────
 // Inbound media arrives as an id. `GET /<media_id>` returns a short-lived URL (it
 // expires within minutes), which must itself be fetched WITH the bearer token.
